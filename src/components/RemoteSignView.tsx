@@ -675,6 +675,17 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                   </div>
 
                   <div className="pt-2 border-t border-bm-border/60">
+                    <SignaturePad
+                      label={isAr ? 'توقيع المستأجر' : 'Signature of Hirer'}
+                      value={signature}
+                      onChange={setSignature}
+                      placeholder={isAr ? 'وقّع هنا بإصبعك' : 'Sign here with your finger or mouse'}
+                      clearLabel={isAr ? 'مسح' : 'Clear'}
+                      required
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-bm-border/60">
                     <IdPhotoUploader
                       lang={lang}
                       mode="customer"
@@ -682,17 +693,6 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                       onChange={setDocImages}
                       agreementNumber={agreement.agreementNumber}
                       alreadyUploadedSides={agreement.uploadedIdSides}
-                    />
-                  </div>
-
-                  <div className="pt-2 border-t border-bm-border/60">
-                    <SignaturePad
-                      label={isAr ? 'توقيع المستأجر' : 'Customer Signature'}
-                      value={signature}
-                      onChange={setSignature}
-                      placeholder={isAr ? 'وقّع هنا بإصبعك' : 'Sign here with your finger or mouse'}
-                      clearLabel={isAr ? 'مسح' : 'Clear'}
-                      required
                     />
                   </div>
 

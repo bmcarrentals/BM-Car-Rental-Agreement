@@ -1646,19 +1646,6 @@ function MainAgreementApp({
                           </div>
                         </div>
                       </section>
-
-                      {/* Customer-uploaded Civil ID (view/download only for authorized staff; upload UI lives strictly on the customer signing link) */}
-                      <IdPhotoUploader
-                        lang={lang}
-                        mode="staff_readonly"
-                        value={agreement.docImages || []}
-                        onChange={(next) => {
-                          setHasUnsavedDraft(true);
-                          update('docImages', next);
-                        }}
-                        agreementNumber={agreement.agreementNumber}
-                        onShowToast={showToast}
-                      />
                     </>
                   )}
 
@@ -2368,6 +2355,19 @@ function MainAgreementApp({
                           placeholder={copy.signHere}
                           clearLabel={copy.clearSig}
                           required
+                        />
+
+                        {/* Customer-uploaded Civil ID (view/download only for authorized staff; upload UI lives strictly on the customer signing link right below Signature of Hirer) */}
+                        <IdPhotoUploader
+                          lang={lang}
+                          mode="staff_readonly"
+                          value={agreement.docImages || []}
+                          onChange={(next) => {
+                            setHasUnsavedDraft(true);
+                            update('docImages', next);
+                          }}
+                          agreementNumber={agreement.agreementNumber}
+                          onShowToast={showToast}
                         />
 
                         <div className="rounded-xl bg-bm-field border border-bm-border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

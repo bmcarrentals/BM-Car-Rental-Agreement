@@ -66,8 +66,8 @@ export function ShareAccessModal({
 
   // Exact separate message templates — link and 4-digit access code NEVER combined in one message.
   const linkMessage = isAr
-    ? `مرحباً ${agreement.renterName || ''}،\n\nيرجى مراجعة وتوقيع عقد تأجير السيارة رقم #${agreement.agreementNumber} من ${COMPANY_INFO.nameAr} عبر الرابط الآمن التالي:\n${url}\n\nينتهي الرابط في: ${formattedExpiry}\nملاحظة: سيتم إرسال رمز الدخول المكون من ٤ أرقام في رسالة منفصلة.`
-    : `Hello ${agreement.renterName || ''},\n\nPlease review and sign your ${COMPANY_INFO.nameEn} rental agreement #${agreement.agreementNumber} using this secure link:\n${url}\n\nLink expires: ${formattedExpiry}\nNote: Your 4-digit access code will be sent in a separate message.`;
+    ? `مرحباً ${agreement.renterName || ''}،\n\nيرجى مراجعة وتوقيع عقد تأجير السيارة رقم #${agreement.agreementNumber} من ${COMPANY_INFO.nameAr} ورفع صورة البطاقة الشخصية (الوجه الأمامي والخلفي) عبر الرابط الآمن التالي:\n${url}\n\nينتهي الرابط في: ${formattedExpiry}\nملاحظة: سيتم إرسال رمز الدخول المكون من ٤ أرقام في رسالة منفصلة.`
+    : `Hello ${agreement.renterName || ''},\n\nPlease review and sign your ${COMPANY_INFO.nameEn} rental agreement #${agreement.agreementNumber} and upload your Civil ID (front & back) using this secure link:\n${url}\n\nLink expires: ${formattedExpiry}\nNote: Your 4-digit access code will be sent in a separate message.`;
 
   const codeMessage = isAr
     ? `بن محمد لتأجير السيارات — رمز الدخول الخاص بك لعقد رقم #${agreement.agreementNumber} هو: ${accessCode}\n\nلا تشارك هذا الرمز مع أي شخص.`

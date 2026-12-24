@@ -52,7 +52,7 @@ export const UI_COPY = {
     nationality: 'Nationality',
     dateOfBirth: 'Date of Birth',
     idPhotos: 'Civil ID Upload',
-    idPhotosHelp: 'Optional — stored privately for authorized staff only. Not included in the PDF or customer signing link.',
+    idPhotosHelp: 'Optional — uploaded privately by the customer via the signing link. Not included in the PDF.',
     idFront: 'Civil ID – Front',
     idBack: 'Civil ID – Back',
     civilIdOptional: 'Optional',
@@ -155,7 +155,7 @@ export const UI_COPY = {
     signHere: 'Sign here with finger or mouse',
     dateLabel: 'Date',
     sendForRemoteSign: 'Send Link to Sign on WhatsApp',
-    remoteSignNote: 'Need the customer to sign remotely? Save and send them a direct link.',
+    remoteSignNote: 'Send the customer a direct link to sign and upload their Civil ID (front & back).',
 
     // History view
     savedAgreements: 'Saved Agreements',
@@ -424,7 +424,7 @@ export const UI_COPY = {
     nationality: 'الجنسية',
     dateOfBirth: 'تاريخ الميلاد',
     idPhotos: 'رفع البطاقة الشخصية',
-    idPhotosHelp: 'اختياري — تُحفظ بخصوصية للموظفين المصرح لهم فقط. لا تظهر في ملف PDF أو رابط توقيع العميل.',
+    idPhotosHelp: 'اختياري — يرفعها العميل بخصوصية عبر رابط التوقيع. لا تظهر في ملف PDF.',
     idFront: 'البطاقة الشخصية – الوجه الأمامي',
     idBack: 'البطاقة الشخصية – الوجه الخلفي',
     civilIdOptional: 'اختياري',
@@ -527,7 +527,7 @@ export const UI_COPY = {
     signHere: 'وقّع هنا بالإصبع أو الماوس',
     dateLabel: 'التاريخ',
     sendForRemoteSign: 'إرسال رابط التوقيع عبر واتساب',
-    remoteSignNote: 'هل تريد أن يوقع العميل عن بُعد؟ أرسل له رابطاً مباشراً.',
+    remoteSignNote: 'أرسل للعميل رابطاً مباشراً للتوقيع ورفع البطاقة الشخصية (الأمام والخلف).',
 
     // History view
     savedAgreements: 'العقود المحفوظة',
