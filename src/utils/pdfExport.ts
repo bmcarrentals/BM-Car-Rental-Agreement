@@ -1,5 +1,3 @@
-import { toPng } from 'html-to-image';
-import { jsPDF } from 'jspdf';
 import {
   ensureImageDecoded,
   fetchProtectedImageDataUrl,
@@ -191,6 +189,10 @@ export async function exportContractPagesToPdf(
 
   const restoreImages = await prepareAndVerifyImages(pageElements, options);
   try {
+    const [{ toPng }, { jsPDF }] = await Promise.all([
+      import('html-to-image'),
+      import('jspdf'),
+    ]);
     const pdf = new jsPDF({
       orientation: 'portrait',
       unit: 'mm',

@@ -519,7 +519,7 @@ export function SettingsModal({
                         </div>
                         <p className="text-[11px] text-bm-muted">
                           {copy.pwRuleLength} · {copy.pwRuleUpper} · {copy.pwRuleLower} ·{' '}
-                          {copy.pwRuleDigit}
+                          {copy.pwRuleDigit} · {copy.pwRuleSpecial}
                         </p>
                         {pwError && <p className="text-xs text-red-700">{pwError}</p>}
                         <button

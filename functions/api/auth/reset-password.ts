@@ -1,4 +1,10 @@
-import { appendClearSessionCookies, jsonResponse } from '../../_lib/auth';
+import {
+  appendClearSessionCookies,
+  checkRateLimit,
+  clearRateLimit,
+  jsonResponse,
+  recordFailedAttempt,
+} from '../../_lib/auth';
 import { hashPassword, sha256Hex, validateStrongPassword } from '../../_lib/crypto';
 import { buildSecurityNoticeEmail, sendEmail } from '../../_lib/email';
 import { getOrInitAppSettings, revokeAllStaffSessions, writeAuditLog } from '../../_lib/security';
@@ -14,8 +20,17 @@ interface ResetRow {
 
 export const onRequestGet = async (context: PagesFunctionContext): Promise<Response> => {
   try {
+    const rate = await checkRateLimit(context.request, context.env, 'reset_password');
+    if (!rate.allowed) {
+      return jsonResponse(
+        { valid: false, error: 'Too many attempts. Please try again later.' },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec || 900) }
+      );
+    }
     const token = (new URL(context.request.url).searchParams.get('token') || '').trim();
     if (token.length < 16 || token.length > 128) {
+      await recordFailedAttempt(context.request, context.env, 'reset_password');
       return jsonResponse({ valid: false, error: 'Invalid or expired reset link.' }, 404);
     }
     const tokenHash = await sha256Hex(token);
@@ -26,6 +41,7 @@ export const onRequestGet = async (context: PagesFunctionContext): Promise<Respo
       .first<ResetRow>();
 
     if (!row || row.used_at || row.invalidated_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      await recordFailedAttempt(context.request, context.env, 'reset_password');
       return jsonResponse({ valid: false, error: 'This password reset link is invalid or has expired.' }, 410);
     }
     return jsonResponse({ valid: true, expiresAt: row.expires_at });
@@ -37,6 +53,14 @@ export const onRequestGet = async (context: PagesFunctionContext): Promise<Respo
 
 export const onRequestPost = async (context: PagesFunctionContext): Promise<Response> => {
   try {
+    const rate = await checkRateLimit(context.request, context.env, 'reset_password');
+    if (!rate.allowed) {
+      return jsonResponse(
+        { error: 'Too many password reset attempts. Please try again later.' },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec || 900) }
+      );
+    }
     let body: Record<string, unknown> = {};
     try {
       body = (await context.request.json()) as Record<string, unknown>;
@@ -69,8 +93,10 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       .first<ResetRow>();
 
     if (!row || row.used_at || row.invalidated_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      await recordFailedAttempt(context.request, context.env, 'reset_password');
       return jsonResponse({ error: 'This password reset link is invalid or has expired.' }, 410);
     }
+    await clearRateLimit(context.request, context.env, 'reset_password');
 
     // Consume token atomically
     const consumeRes = await context.env.DB.prepare(

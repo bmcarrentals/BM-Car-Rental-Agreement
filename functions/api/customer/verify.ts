@@ -88,26 +88,34 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
 
     if (!valid) {
       await recordFailedAttempt(context.request, context.env, 'customer_verify');
-      const nextFails = link.failed_attempts + 1;
-      const shouldLock = nextFails >= link.max_attempts;
-      const lockedUntil = shouldLock ? new Date(now.getTime() + LOCK_DURATION_MS).toISOString() : null;
+      const lockedUntilCandidate = new Date(now.getTime() + LOCK_DURATION_MS).toISOString();
 
       await context.env.DB.prepare(
         `UPDATE customer_access_links
-         SET failed_attempts = ?,
-             status = CASE WHEN ? = 1 THEN 'locked' ELSE status END,
-             locked_until = ?,
+         SET failed_attempts = failed_attempts + 1,
+             status = CASE WHEN failed_attempts + 1 >= max_attempts THEN 'locked' ELSE status END,
+             locked_until = CASE WHEN failed_attempts + 1 >= max_attempts THEN ? ELSE locked_until END,
              updated_at = ?
-         WHERE id = ?`
+         WHERE id = ? AND status = 'active'`
       )
-        .bind(nextFails, shouldLock ? 1 : 0, lockedUntil, nowIso, link.id)
+        .bind(lockedUntilCandidate, nowIso, link.id)
         .run();
+
+      const updatedLink = await context.env.DB.prepare(
+        'SELECT failed_attempts, max_attempts, status FROM customer_access_links WHERE id = ? LIMIT 1'
+      )
+        .bind(link.id)
+        .first<{ failed_attempts: number; max_attempts: number; status: string }>();
+
+      const nextFails = Number(updatedLink?.failed_attempts ?? link.failed_attempts + 1);
+      const maxAttempts = Number(updatedLink?.max_attempts ?? link.max_attempts);
+      const shouldLock = updatedLink?.status === 'locked' || nextFails >= maxAttempts;
 
       await writeAuditLog(context.env, context.request, {
         eventType: shouldLock ? 'customer_access_locked' : 'customer_verify_failed',
         actorType: 'customer',
         agreementId: link.agreement_id,
-        details: { failedAttempts: nextFails, maxAttempts: link.max_attempts },
+        details: { failedAttempts: nextFails, maxAttempts },
       });
 
       if (shouldLock) {
@@ -121,7 +129,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
         );
       }
 
-      const remaining = Math.max(0, link.max_attempts - nextFails);
+      const remaining = Math.max(0, maxAttempts - nextFails);
       return jsonResponse(
         {
           error: `Incorrect 4-digit access code. ${remaining} ${remaining === 1 ? 'attempt' : 'attempts'} remaining.`,

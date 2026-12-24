@@ -70,68 +70,90 @@ export const STARTER_FLEET_VEHICLES: StarterFleetVehicle[] = [
   },
 ];
 
-export async function ensureFleetSchemaAndSeed(env: Env): Promise<void> {
-  await env.DB.prepare(
-    `CREATE TABLE IF NOT EXISTS fleet_vehicles (
-       id TEXT PRIMARY KEY,
-       name TEXT NOT NULL,
-       plate_code TEXT NOT NULL DEFAULT '',
-       plate_number TEXT NOT NULL,
-       plate_key TEXT NOT NULL,
-       colour TEXT NOT NULL DEFAULT '',
-       vehicle_class TEXT NOT NULL DEFAULT 'salon' CHECK (vehicle_class IN ('salon', '4wd')),
-       daily_rate_omr TEXT NOT NULL DEFAULT '0.000',
-       weekly_rate_omr TEXT NOT NULL DEFAULT '0.000',
-       monthly_rate_omr TEXT NOT NULL DEFAULT '0.000',
-       is_active INTEGER NOT NULL DEFAULT 1,
-       archived_at TEXT,
-       created_by TEXT,
-       created_at TEXT NOT NULL,
-       updated_at TEXT NOT NULL
-     )`
-  ).run();
+let fleetSchemaReady = false;
+let fleetSchemaInitPromise: Promise<void> | null = null;
 
-  await env.DB.prepare(
-    `CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_vehicles_active_plate_key
-       ON fleet_vehicles(plate_key)
-       WHERE archived_at IS NULL`
-  ).run();
+export async function ensureFleetSchemaAndSeed(env: Env, force = false): Promise<void> {
+  if (fleetSchemaReady && !force) return;
+  if (fleetSchemaInitPromise && !force) return fleetSchemaInitPromise;
 
-  await env.DB.prepare(
-    `CREATE INDEX IF NOT EXISTS idx_fleet_vehicles_status
-       ON fleet_vehicles(archived_at, is_active, name)`
-  ).run();
-
-  // Only pre-fill starter vehicles when the table has never had any records (including archived).
-  const countRow = await env.DB.prepare('SELECT COUNT(*) as total FROM fleet_vehicles').first<{
-    total: number;
-  }>();
-  if (Number(countRow?.total || 0) > 0) return;
-
-  const now = new Date().toISOString();
-  for (const v of STARTER_FLEET_VEHICLES) {
+  const task = (async () => {
     await env.DB.prepare(
-      `INSERT OR IGNORE INTO fleet_vehicles (
-         id, name, plate_code, plate_number, plate_key, colour, vehicle_class,
-         daily_rate_omr, weekly_rate_omr, monthly_rate_omr, is_active,
-         archived_at, created_by, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 'seed', ?, ?)`
-    )
-      .bind(
-        v.id,
-        v.name,
-        v.plateCode,
-        v.plateNumber,
-        buildPlateKey(v.plateCode, v.plateNumber),
-        v.colour,
-        v.vehicleClass,
-        v.dailyRateOmr,
-        v.weeklyRateOmr,
-        v.monthlyRateOmr,
-        now,
-        now
-      )
-      .run();
+      `CREATE TABLE IF NOT EXISTS fleet_vehicles (
+         id TEXT PRIMARY KEY,
+         name TEXT NOT NULL,
+         plate_code TEXT NOT NULL DEFAULT '',
+         plate_number TEXT NOT NULL,
+         plate_key TEXT NOT NULL,
+         colour TEXT NOT NULL DEFAULT '',
+         vehicle_class TEXT NOT NULL DEFAULT 'salon' CHECK (vehicle_class IN ('salon', '4wd')),
+         daily_rate_omr TEXT NOT NULL DEFAULT '0.000',
+         weekly_rate_omr TEXT NOT NULL DEFAULT '0.000',
+         monthly_rate_omr TEXT NOT NULL DEFAULT '0.000',
+         is_active INTEGER NOT NULL DEFAULT 1,
+         archived_at TEXT,
+         created_by TEXT,
+         created_at TEXT NOT NULL,
+         updated_at TEXT NOT NULL
+       )`
+    ).run();
+
+    await env.DB.prepare(
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_vehicles_active_plate_key
+         ON fleet_vehicles(plate_key)
+         WHERE archived_at IS NULL`
+    ).run();
+
+    await env.DB.prepare(
+      `CREATE INDEX IF NOT EXISTS idx_fleet_vehicles_status
+         ON fleet_vehicles(archived_at, is_active, name)`
+    ).run();
+
+    // Only pre-fill starter vehicles when the table has never had any records (including archived).
+    const countRow = await env.DB.prepare('SELECT COUNT(*) as total FROM fleet_vehicles').first<{
+      total: number;
+    }>();
+    if (Number(countRow?.total || 0) === 0) {
+      const now = new Date().toISOString();
+      for (const v of STARTER_FLEET_VEHICLES) {
+        await env.DB.prepare(
+          `INSERT OR IGNORE INTO fleet_vehicles (
+             id, name, plate_code, plate_number, plate_key, colour, vehicle_class,
+             daily_rate_omr, weekly_rate_omr, monthly_rate_omr, is_active,
+             archived_at, created_by, created_at, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 'seed', ?, ?)`
+        )
+          .bind(
+            v.id,
+            v.name,
+            v.plateCode,
+            v.plateNumber,
+            buildPlateKey(v.plateCode, v.plateNumber),
+            v.colour,
+            v.vehicleClass,
+            v.dailyRateOmr,
+            v.weeklyRateOmr,
+            v.monthlyRateOmr,
+            now,
+            now
+          )
+          .run();
+      }
+    }
+
+    fleetSchemaReady = true;
+  })();
+
+  fleetSchemaInitPromise = task;
+  try {
+    await task;
+  } catch (err) {
+    fleetSchemaReady = false;
+    throw err;
+  } finally {
+    if (fleetSchemaInitPromise === task) {
+      fleetSchemaInitPromise = null;
+    }
   }
 }
 

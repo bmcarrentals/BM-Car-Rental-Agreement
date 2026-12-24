@@ -14,12 +14,20 @@ async function getLatestLinksMap(
 ): Promise<Map<string, CustomerAccessLinkRow>> {
   const map = new Map<string, CustomerAccessLinkRow>();
   const res = await context.env.DB.prepare(
-    'SELECT * FROM customer_access_links ORDER BY created_at DESC'
+    `SELECT id, agreement_id, status, revision_no, max_attempts, failed_attempts,
+            locked_until, expires_at, code_expires_at, revoked_at, signed_at,
+            created_at, updated_at
+     FROM (
+       SELECT id, agreement_id, status, revision_no, max_attempts, failed_attempts,
+              locked_until, expires_at, code_expires_at, revoked_at, signed_at,
+              created_at, updated_at,
+              ROW_NUMBER() OVER (PARTITION BY agreement_id ORDER BY created_at DESC) AS rn
+       FROM customer_access_links
+     )
+     WHERE rn = 1`
   ).all<CustomerAccessLinkRow>();
   for (const row of res.results || []) {
-    if (!map.has(row.agreement_id)) {
-      map.set(row.agreement_id, row);
-    }
+    map.set(row.agreement_id, row);
   }
   return map;
 }

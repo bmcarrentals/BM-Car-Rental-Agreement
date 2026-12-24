@@ -1,4 +1,10 @@
-import { jsonResponse, normalizeEmail, requireStaff } from '../../../_lib/auth';
+import {
+  checkRateLimit,
+  jsonResponse,
+  normalizeEmail,
+  recordFailedAttempt,
+  requireStaff,
+} from '../../../_lib/auth';
 import { bytesToHex, generateId, generateNumericCode } from '../../../_lib/crypto';
 import {
   buildSecurityNoticeEmail,
@@ -55,6 +61,14 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
     const nowIso = now.toISOString();
 
     if (action === 'request_old') {
+      const rate = await checkRateLimit(context.request, context.env, 'recovery_email_req');
+      if (!rate.allowed) {
+        return jsonResponse(
+          { error: 'Too many verification email requests. Please wait and try again later.' },
+          429,
+          { 'Retry-After': String(rate.retryAfterSec || 900) }
+        );
+      }
       const newEmail = normalizeEmail(String(body.newEmail || ''));
       if (!newEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
         return jsonResponse({ error: 'Please enter a valid new recovery email address.' }, 400);
@@ -66,6 +80,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       if (newEmail === oldEmail) {
         return jsonResponse({ error: 'New email must differ from the current recovery email.' }, 400);
       }
+      await recordFailedAttempt(context.request, context.env, 'recovery_email_req');
 
       const id = generateId('evf');
       const code = generateNumericCode(6);
@@ -140,12 +155,33 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       if (!row || row.used_at || row.invalidated_at || new Date(row.expires_at).getTime() <= Date.now()) {
         return jsonResponse({ error: 'Verification code is invalid or expired.' }, 410);
       }
+      if (row.attempts >= row.max_attempts) {
+        return jsonResponse({ error: 'Maximum incorrect attempts reached. Please request a new code.' }, 429);
+      }
+      if (code.length !== 6) {
+        return jsonResponse({ error: 'Please enter the 6-digit verification code.' }, 400);
+      }
       const ok = await verifyAccessCodeHmac(context.env, row.id, row.code_salt, code, row.code_hmac);
       if (!ok) {
-        await context.env.DB.prepare('UPDATE email_verifications SET attempts = attempts + 1 WHERE id = ?')
-          .bind(row.id)
+        const nextAttempts = row.attempts + 1;
+        await context.env.DB.prepare(
+          `UPDATE email_verifications
+           SET attempts = attempts + 1,
+               invalidated_at = CASE WHEN attempts + 1 >= max_attempts THEN ? ELSE invalidated_at END
+           WHERE id = ? AND used_at IS NULL AND invalidated_at IS NULL`
+        )
+          .bind(nowIso, row.id)
           .run();
-        return jsonResponse({ error: 'Incorrect verification code for current email.' }, 401);
+        await writeAuditLog(context.env, context.request, {
+          eventType: 'recovery_email_old_code_failed',
+          actorType: 'staff',
+          actorId: auth.user.id,
+          details: { attempts: nextAttempts },
+        });
+        return jsonResponse(
+          { error: `Incorrect verification code for current email. ${Math.max(0, row.max_attempts - nextAttempts)} attempts remaining.` },
+          401
+        );
       }
 
       const payload = row.payload_json ? (JSON.parse(row.payload_json) as { newEmail: string }) : null;
@@ -154,9 +190,14 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
         return jsonResponse({ error: 'Pending email missing. Please restart.' }, 400);
       }
 
-      await context.env.DB.prepare('UPDATE email_verifications SET used_at = ? WHERE id = ?')
+      const consumed = await context.env.DB.prepare(
+        'UPDATE email_verifications SET used_at = ? WHERE id = ? AND used_at IS NULL AND invalidated_at IS NULL'
+      )
         .bind(nowIso, row.id)
         .run();
+      if (!consumed.meta?.changes) {
+        return jsonResponse({ error: 'Verification code has already been used.' }, 410);
+      }
 
       const newId = generateId('evf');
       const newCode = generateNumericCode(6);
@@ -224,12 +265,33 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       if (!row || row.used_at || row.invalidated_at || new Date(row.expires_at).getTime() <= Date.now()) {
         return jsonResponse({ error: 'Verification code is invalid or expired.' }, 410);
       }
+      if (row.attempts >= row.max_attempts) {
+        return jsonResponse({ error: 'Maximum incorrect attempts reached. Please request a new code.' }, 429);
+      }
+      if (code.length !== 6) {
+        return jsonResponse({ error: 'Please enter the 6-digit verification code.' }, 400);
+      }
       const ok = await verifyAccessCodeHmac(context.env, row.id, row.code_salt, code, row.code_hmac);
       if (!ok) {
-        await context.env.DB.prepare('UPDATE email_verifications SET attempts = attempts + 1 WHERE id = ?')
-          .bind(row.id)
+        const nextAttempts = row.attempts + 1;
+        await context.env.DB.prepare(
+          `UPDATE email_verifications
+           SET attempts = attempts + 1,
+               invalidated_at = CASE WHEN attempts + 1 >= max_attempts THEN ? ELSE invalidated_at END
+           WHERE id = ? AND used_at IS NULL AND invalidated_at IS NULL`
+        )
+          .bind(nowIso, row.id)
           .run();
-        return jsonResponse({ error: 'Incorrect verification code for new email.' }, 401);
+        await writeAuditLog(context.env, context.request, {
+          eventType: 'recovery_email_new_code_failed',
+          actorType: 'staff',
+          actorId: auth.user.id,
+          details: { attempts: nextAttempts },
+        });
+        return jsonResponse(
+          { error: `Incorrect verification code for new email. ${Math.max(0, row.max_attempts - nextAttempts)} attempts remaining.` },
+          401
+        );
       }
 
       const payload = row.payload_json
@@ -238,9 +300,14 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       const newEmail = normalizeEmail(payload?.newEmail || row.target_email);
       const oldEmail = normalizeEmail(payload?.oldEmail || settings.recovery_email);
 
-      await context.env.DB.prepare('UPDATE email_verifications SET used_at = ? WHERE id = ?')
+      const consumed = await context.env.DB.prepare(
+        'UPDATE email_verifications SET used_at = ? WHERE id = ? AND used_at IS NULL AND invalidated_at IS NULL'
+      )
         .bind(nowIso, row.id)
         .run();
+      if (!consumed.meta?.changes) {
+        return jsonResponse({ error: 'Verification code has already been used.' }, 410);
+      }
 
       await context.env.DB.prepare(
         `UPDATE app_settings

@@ -1,4 +1,10 @@
-import { jsonResponse, requireStaff } from '../../../_lib/auth';
+import {
+  checkRateLimit,
+  clearRateLimit,
+  jsonResponse,
+  recordFailedAttempt,
+  requireStaff,
+} from '../../../_lib/auth';
 import {
   bytesToHex,
   generateId,
@@ -22,6 +28,14 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
   if (!auth.ok) return auth.response;
 
   try {
+    const rate = await checkRateLimit(context.request, context.env, 'password_change_req');
+    if (!rate.allowed) {
+      return jsonResponse(
+        { error: 'Too many password change attempts. Please wait and try again later.' },
+        429,
+        { 'Retry-After': String(rate.retryAfterSec || 900) }
+      );
+    }
     if (!resolveEmailConfig(context.env)) {
       return jsonResponse(
         {
@@ -72,6 +86,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       user.iterations
     );
     if (!matchesCurrent) {
+      await recordFailedAttempt(context.request, context.env, 'password_change_req');
       await writeAuditLog(context.env, context.request, {
         eventType: 'password_change_wrong_current',
         actorType: 'staff',
@@ -79,6 +94,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       });
       return jsonResponse({ error: 'Current password is incorrect.' }, 401);
     }
+    await clearRateLimit(context.request, context.env, 'password_change_req');
 
     const settings = await getOrInitAppSettings(context.env);
     const targetEmail = (settings.recovery_email || '').trim().toLowerCase();

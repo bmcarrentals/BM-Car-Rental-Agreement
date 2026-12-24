@@ -68,6 +68,7 @@ export function PasswordResetView({ token }: PasswordResetViewProps) {
     { ok: /[A-Z]/.test(newPassword), label: copy.pwRuleUpper },
     { ok: /[a-z]/.test(newPassword), label: copy.pwRuleLower },
     { ok: /\d/.test(newPassword), label: copy.pwRuleDigit },
+    { ok: /[^a-zA-Z0-9]/.test(newPassword), label: copy.pwRuleSpecial },
   ];
   const allRulesOk = rules.every((r) => r.ok);
 

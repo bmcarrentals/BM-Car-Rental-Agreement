@@ -252,6 +252,7 @@ export const UI_COPY = {
     pwRuleUpper: 'At least one uppercase letter',
     pwRuleLower: 'At least one lowercase letter',
     pwRuleDigit: 'At least one number',
+    pwRuleSpecial: 'At least one special character (e.g. !@#$%)',
 
     // Settings Modal
     settingsTitle: 'Settings',
@@ -624,6 +625,7 @@ export const UI_COPY = {
     pwRuleUpper: 'حرف كبير واحد على الأقل (A-Z)',
     pwRuleLower: 'حرف صغير واحد على الأقل (a-z)',
     pwRuleDigit: 'رقم واحد على الأقل (0-9)',
+    pwRuleSpecial: 'رمز خاص واحد على الأقل (مثل !@#$%)',
 
     // Settings Modal
     settingsTitle: 'الإعدادات',

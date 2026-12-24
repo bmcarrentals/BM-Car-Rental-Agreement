@@ -1,4 +1,4 @@
-import { jsonResponse } from '../../_lib/auth';
+import { isCsrfValid, jsonResponse } from '../../_lib/auth';
 import {
   cleanupAssetIds,
   cleanupAssetRows,
@@ -17,6 +17,9 @@ import type { AgreementRow, CustomerAccessLinkRow, PagesFunctionContext } from '
 export const onRequestPost = async (context: PagesFunctionContext): Promise<Response> => {
   const auth = await requireCustomerSession(context.request, context.env);
   if (!auth.ok) return auth.response;
+  if (!isCsrfValid(context.request, context.env)) {
+    return jsonResponse({ error: 'Invalid request origin.' }, 403);
+  }
 
   try {
     let body: Record<string, unknown> = {};

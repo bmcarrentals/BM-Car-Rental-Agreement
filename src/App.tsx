@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -32,9 +32,7 @@ import { PdfPreviewModal } from './components/PdfPreviewModal';
 import { VehicleDamageDiagram } from './components/VehicleDamageDiagram';
 import { SignaturePad } from './components/SignaturePad';
 import { AgreementsHistory } from './components/AgreementsHistory';
-import { RemoteSignView } from './components/RemoteSignView';
 import { StaffAuthGate } from './components/StaffAuthGate';
-import { PasswordResetView } from './components/PasswordResetView';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareAccessModal, type ActiveShareData } from './components/ShareAccessModal';
 import { SelectWithOther } from './components/SelectWithOther';
@@ -120,14 +118,37 @@ export default function App() {
   }, []);
 
   if (resetToken) {
-    return <PasswordResetView token={resetToken} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <LazyPasswordResetView token={resetToken} />
+      </Suspense>
+    );
   }
 
   if (signToken) {
-    return <RemoteSignView token={signToken} />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <LazyRemoteSignView token={signToken} />
+      </Suspense>
+    );
   }
 
   return <AuthenticatedPortal />;
+}
+
+const LazyRemoteSignView = lazy(() =>
+  import('./components/RemoteSignView').then((m) => ({ default: m.RemoteSignView }))
+);
+const LazyPasswordResetView = lazy(() =>
+  import('./components/PasswordResetView').then((m) => ({ default: m.PasswordResetView }))
+);
+
+function RouteFallback() {
+  return (
+    <div className="min-h-dvh flex items-center justify-center bg-bm-canvas">
+      <Loader2 className="w-7 h-7 animate-spin text-bm-teal" />
+    </div>
+  );
 }
 
 function AuthenticatedPortal() {
