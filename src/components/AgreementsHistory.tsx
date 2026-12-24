@@ -2,12 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
+  Download,
   FileText,
+  KeyRound,
   Plus,
-  Search,
-  Trash2,
-  MessageCircle,
   RotateCcw,
+  Search,
+  ShieldOff,
+  Trash2,
 } from 'lucide-react';
 import {
   computeAgreementTotals,
@@ -28,7 +30,9 @@ interface AgreementsHistoryProps {
   onDelete: (id: string) => void;
   onMarkReturned: (agreement: RentalAgreement) => void;
   onCreateNew: () => void;
-  onShareWhatsApp: (agreement: RentalAgreement) => void;
+  onManageAccess: (agreement: RentalAgreement, options?: { reissueRevision?: boolean }) => void;
+  onRevokeAccess: (agreement: RentalAgreement) => void;
+  onDownloadPdf: (agreement: RentalAgreement) => void;
 }
 
 export function AgreementsHistory({
@@ -40,9 +44,12 @@ export function AgreementsHistory({
   onDelete,
   onMarkReturned,
   onCreateNew,
-  onShareWhatsApp,
+  onManageAccess,
+  onRevokeAccess,
+  onDownloadPdf,
 }: AgreementsHistoryProps) {
   const copy = t(lang);
+  const isAr = lang === 'ar';
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | AgreementStatus>('all');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -69,6 +76,38 @@ export function AgreementsHistory({
     return copy.draft;
   };
 
+  const getAccessBadge = (item: RentalAgreement) => {
+    const access = item.accessStatus;
+    if (access === 'locked') {
+      return { text: copy.accessLocked, cls: 'bg-red-50 text-red-700 border-red-200' };
+    }
+    if (access === 'revoked') {
+      return { text: copy.accessRevoked, cls: 'bg-red-50 text-red-700 border-red-200' };
+    }
+    if (access === 'expired') {
+      return { text: copy.accessExpired, cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+    }
+    if (access === 'active') {
+      return { text: copy.accessAwaiting, cls: 'bg-amber-50 text-amber-800 border-amber-200' };
+    }
+    if (access === 'signed' || item.status === 'signed') {
+      return { text: copy.accessSigned, cls: 'bg-bm-teal-tint text-bm-teal border-bm-teal-border' };
+    }
+    return null;
+  };
+
+  const formatShortDateTime = (iso?: string | null) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString(isAr ? 'ar-OM' : 'en-GB', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   return (
     <div className="space-y-5 animate-soft-reveal">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -77,7 +116,8 @@ export function AgreementsHistory({
             {copy.savedAgreements}
           </h1>
           <p className="text-sm text-bm-muted mt-0.5 tabular-nums">
-            {agreements.length} {lang === 'ar' ? 'عقد محفوظ' : agreements.length === 1 ? 'agreement' : 'agreements'}
+            {agreements.length}{' '}
+            {isAr ? 'عقد محفوظ' : agreements.length === 1 ? 'agreement' : 'agreements'}
           </p>
         </div>
 
@@ -150,141 +190,195 @@ export function AgreementsHistory({
           {filtered.map((item) => {
             const totals = computeAgreementTotals(item);
             const isDeleting = confirmDeleteId === item.id;
+            const accessBadge = getAccessBadge(item);
+            const isLinkActive = item.accessStatus === 'active' || item.accessStatus === 'locked';
+            const isSigned = item.status === 'signed' || Boolean(item.signedAt);
+
             return (
               <div
                 key={item.id}
-                className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-bm-canvas/40 transition-colors"
+                className="p-4 sm:p-5 flex flex-col gap-3.5 hover:bg-bm-canvas/40 transition-colors"
               >
-                <div
-                  onClick={() => onOpen(item)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') onOpen(item);
-                  }}
-                  className="flex-1 min-w-0 cursor-pointer"
-                >
-                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-                    <span className="font-mono tabular-nums text-xs font-semibold text-bm-teal">
-                      #{item.agreementNumber}
-                    </span>
-                    <h3 className="text-base font-bold text-bm-navy truncate">
-                      {item.renterName || (lang === 'ar' ? 'عميل جديد' : 'Unnamed Renter')}
-                    </h3>
-                    <span aria-hidden="true" className="text-bm-border">
-                      ·
-                    </span>
-                    <span
-                      className={`text-xs font-semibold ${
-                        item.status === 'signed' || item.status === 'returned'
-                          ? 'text-bm-teal'
-                          : item.status === 'awaiting_signature'
-                            ? 'text-amber-700'
-                            : 'text-bm-muted'
-                      }`}
-                    >
-                      {statusLabel(item.status)}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-bm-muted mt-1">
-                    <span>{item.typeOfVehicle || '—'}</span>
-                    {item.plateNumber && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums">{item.plateNumber}</span>
-                      </>
-                    )}
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums">
-                      {formatDisplayDate(item.fromDate)} – {formatDisplayDate(item.toDate)}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span className="font-mono tabular-nums font-semibold text-bm-navy">
-                      {formatOmr(totals.grandTotalOmr)} OMR
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
+                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                  <div
                     onClick={() => onOpen(item)}
-                    className="h-9 px-3.5 rounded-lg bg-bm-navy text-white text-xs font-semibold hover:bg-bm-navy-soft transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') onOpen(item);
+                    }}
+                    className="flex-1 min-w-0 cursor-pointer space-y-1.5"
                   >
-                    {copy.edit}
-                  </button>
-                  {item.status !== 'returned' && (
-                    <button
-                      type="button"
-                      onClick={() => onCheckIn(item)}
-                      className="h-9 px-3 rounded-lg border border-bm-teal bg-bm-teal-tint/70 text-bm-teal text-xs font-semibold hover:bg-bm-teal-tint transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {copy.returnCheckIn}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onShareWhatsApp(item)}
-                    className="h-9 px-3 rounded-lg border border-bm-border bg-white text-bm-navy text-xs font-semibold hover:border-bm-teal hover:text-bm-teal transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                    title={copy.shareWhatsApp}
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{copy.shareWhatsApp}</span>
-                  </button>
-                  {item.status !== 'returned' && (
-                    <button
-                      type="button"
-                      onClick={() => onMarkReturned(item)}
-                      className="h-9 w-9 rounded-lg border border-bm-border bg-white text-bm-muted hover:text-bm-teal hover:border-bm-teal transition-colors flex items-center justify-center shrink-0 cursor-pointer"
-                      title={copy.markReturned}
-                      aria-label={copy.markReturned}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => onDuplicate(item)}
-                    className="h-9 w-9 rounded-lg border border-bm-border bg-white text-bm-muted hover:text-bm-navy hover:border-bm-navy/40 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
-                    title={copy.duplicate}
-                    aria-label={copy.duplicate}
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-
-                  {isDeleting ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDelete(item.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        className="h-9 px-2.5 rounded-lg bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono tabular-nums text-xs font-semibold text-bm-teal">
+                        #{item.agreementNumber}
+                      </span>
+                      <h3 className="text-base font-bold text-bm-navy truncate">
+                        {item.renterName || (isAr ? 'عميل جديد' : 'Unnamed Renter')}
+                      </h3>
+                      <span
+                        className={`text-xs font-semibold ${
+                          item.status === 'signed' || item.status === 'returned'
+                            ? 'text-bm-teal'
+                            : item.status === 'awaiting_signature'
+                              ? 'text-amber-700'
+                              : 'text-bm-muted'
+                        }`}
                       >
-                        {copy.delete}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="h-9 px-2 rounded-lg text-bm-muted hover:text-bm-navy cursor-pointer"
-                        aria-label={copy.cancel}
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
+                        {statusLabel(item.status)}
+                      </span>
+                      {accessBadge && accessBadge.text !== statusLabel(item.status) && (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${accessBadge.cls}`}
+                        >
+                          {accessBadge.text}
+                        </span>
+                      )}
                     </div>
-                  ) : (
+
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-bm-muted">
+                      <span>{item.typeOfVehicle || '—'}</span>
+                      {item.plateNumber && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">{item.plateNumber}</span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums">
+                        {formatDisplayDate(item.fromDate)} – {formatDisplayDate(item.toDate)}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-mono tabular-nums font-semibold text-bm-navy">
+                        {formatOmr(totals.grandTotalOmr)} OMR
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-bm-muted/90 font-mono tabular-nums">
+                      <span>
+                        {isAr ? 'أُنشئ:' : 'Created:'} {formatShortDateTime(item.createdAt)}
+                      </span>
+                      {(item.linkCreatedAt || item.signTokenExpiresAt) && (
+                        <span>
+                          {copy.linkCreatedLabel}:{' '}
+                          {formatShortDateTime(item.linkCreatedAt)}
+                        </span>
+                      )}
+                      {(item.linkExpiresAt || item.signTokenExpiresAt) && (
+                        <span>
+                          {copy.expiresAtLabel}:{' '}
+                          {formatShortDateTime(item.linkExpiresAt || item.signTokenExpiresAt)}
+                        </span>
+                      )}
+                      {item.signedAt && (
+                        <span className="text-bm-teal font-semibold">
+                          {copy.signedOnLabel}: {formatShortDateTime(item.signedAt)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(item.id)}
-                      className="h-9 w-9 rounded-lg border border-bm-border bg-white text-bm-muted hover:text-red-700 hover:border-red-300 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
-                      title={copy.delete}
-                      aria-label={copy.delete}
+                      onClick={() => onOpen(item)}
+                      className="h-9 px-3.5 rounded-lg bg-bm-navy text-white text-xs font-semibold hover:bg-bm-navy-soft transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      {copy.edit}
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => onDownloadPdf(item)}
+                      className="h-9 px-3 rounded-lg border border-bm-border bg-white text-bm-navy text-xs font-semibold hover:border-bm-teal hover:text-bm-teal transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                      title={copy.downloadPdf}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onManageAccess(item, isSigned ? { reissueRevision: true } : undefined)
+                      }
+                      className="h-9 px-3 rounded-lg border border-bm-teal bg-bm-teal-tint/70 text-bm-teal text-xs font-semibold hover:bg-bm-teal-tint transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>{isSigned ? copy.reissueAccess : copy.generateSigningLink}</span>
+                    </button>
+                    {isLinkActive && (
+                      <button
+                        type="button"
+                        onClick={() => onRevokeAccess(item)}
+                        className="h-9 px-3 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                        title={copy.revokeAccess}
+                      >
+                        <ShieldOff className="w-3.5 h-3.5" />
+                        <span className="hidden sm:inline">{copy.revokeAccess}</span>
+                      </button>
+                    )}
+                    {item.status !== 'returned' && (
+                      <button
+                        type="button"
+                        onClick={() => onCheckIn(item)}
+                        className="h-9 px-3 rounded-lg border border-bm-border bg-white text-bm-navy text-xs font-semibold hover:border-bm-teal hover:text-bm-teal transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        {copy.returnCheckIn}
+                      </button>
+                    )}
+                    {item.status !== 'returned' && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkReturned(item)}
+                        className="h-9 w-9 rounded-lg border border-bm-border bg-white text-bm-muted hover:text-bm-teal hover:border-bm-teal transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                        title={copy.markReturned}
+                        aria-label={copy.markReturned}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDuplicate(item)}
+                      className="h-9 w-9 rounded-lg border border-bm-border bg-white text-bm-muted hover:text-bm-navy hover:border-bm-navy/40 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                      title={copy.duplicate}
+                      aria-label={copy.duplicate}
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                    </button>
+
+                    {isDeleting ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDelete(item.id);
+                            setConfirmDeleteId(null);
+                          }}
+                          className="h-9 px-2.5 rounded-lg bg-red-700 text-white text-xs font-semibold cursor-pointer"
+                        >
+                          {copy.delete}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-9 px-2 rounded-lg text-bm-muted hover:text-bm-navy cursor-pointer"
+                          aria-label={copy.cancel}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        className="h-9 w-9 rounded-lg border border-bm-border bg-white text-bm-muted hover:text-red-700 hover:border-red-300 transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+                        title={copy.delete}
+                        aria-label={copy.delete}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );

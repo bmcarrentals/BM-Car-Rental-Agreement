@@ -9,7 +9,12 @@
     "start": "node server.js",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "cf:typecheck": "tsc -p tsconfig.functions.json --noEmit",
+    "cf:migrate:local": "npx wrangler d1 migrations apply bm-car-rental-db --local",
+    "cf:migrate:remote": "npx wrangler d1 migrations apply bm-car-rental-db --remote",
+    "cf:dev": "npx wrangler pages dev dist --d1=DB --r2=BM_R2",
+    "cf:deploy": "npm run build && npx wrangler pages deploy dist"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

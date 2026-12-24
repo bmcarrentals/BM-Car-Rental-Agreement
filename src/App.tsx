@@ -12,10 +12,13 @@ import {
   FileText,
   Link2,
   Loader2,
+  LogOut,
   MessageCircle,
   Printer,
   RotateCcw,
   Save,
+  Settings,
+  ShieldOff,
   Trash2,
   Undo2,
 } from 'lucide-react';
@@ -25,6 +28,10 @@ import { VehicleDamageDiagram } from './components/VehicleDamageDiagram';
 import { SignaturePad } from './components/SignaturePad';
 import { AgreementsHistory } from './components/AgreementsHistory';
 import { RemoteSignView } from './components/RemoteSignView';
+import { StaffAuthGate } from './components/StaffAuthGate';
+import { PasswordResetView } from './components/PasswordResetView';
+import { SettingsModal } from './components/SettingsModal';
+import { ShareAccessModal, type ActiveShareData } from './components/ShareAccessModal';
 import { SelectWithOther } from './components/SelectWithOther';
 import { COMPANY_INFO, FLEET_PRESETS } from './data/contractTerms';
 import {
@@ -49,13 +56,21 @@ import {
   type RentalAgreement,
 } from './types/agreement';
 import {
+  ApiError,
   clearDraftLocally,
+  createSigningLink,
   deleteAgreementRecord,
   fetchAgreements,
+  fetchAuthStatus,
   getNextAgreementNumber,
   loadDraftLocally,
+  logoutStaff,
+  revokeSigningLink,
   saveAgreementRecord,
   saveDraftLocally,
+  type AppSettings,
+  type CompanyBranding,
+  type StaffUser,
 } from './utils/storage';
 import { exportContractPagesToPdf } from './utils/pdfExport';
 
@@ -82,20 +97,152 @@ const inputCls =
 const monoInputCls = `${inputCls} font-mono tabular-nums`;
 
 export default function App() {
-  const signTokenFromUrl = useMemo(() => {
-    if (typeof window === 'undefined') return '';
-    return new URLSearchParams(window.location.search).get('sign') || '';
+  const { signToken, resetToken } = useMemo(() => {
+    if (typeof window === 'undefined') return { signToken: '', resetToken: '' };
+    const params = new URLSearchParams(window.location.search);
+    return {
+      signToken: params.get('sign') || '',
+      resetToken: params.get('reset') || '',
+    };
   }, []);
 
-  if (signTokenFromUrl) {
-    return <RemoteSignView token={signTokenFromUrl} />;
+  if (resetToken) {
+    return <PasswordResetView token={resetToken} />;
   }
 
-  return <MainAgreementApp />;
+  if (signToken) {
+    return <RemoteSignView token={signToken} />;
+  }
+
+  return <AuthenticatedPortal />;
 }
 
-function MainAgreementApp() {
+function AuthenticatedPortal() {
   const [lang, setLang] = useState<Language>('en');
+  const [authLoading, setAuthLoading] = useState(true);
+  const [staffUser, setStaffUser] = useState<StaffUser | null>(null);
+  const [passwordNotConfigured, setPasswordNotConfigured] = useState(false);
+  const [emailConfigured, setEmailConfigured] = useState(true);
+  const [company, setCompany] = useState<CompanyBranding | undefined>(undefined);
+  const [authError, setAuthError] = useState('');
+
+  useEffect(() => {
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+    document.documentElement.lang = lang === 'ar' ? 'ar' : 'en';
+  }, [lang]);
+
+  useEffect(() => {
+    let active = true;
+    fetchAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setStaffUser(status.user);
+        setPasswordNotConfigured(Boolean(status.passwordNotConfigured));
+        setEmailConfigured(status.emailConfigured !== false);
+        if (status.company) {
+          setCompany(status.company);
+          if (status.company.defaultLanguage === 'ar' || status.company.defaultLanguage === 'en') {
+            setLang(status.company.defaultLanguage);
+          }
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setAuthError(err instanceof Error ? err.message : 'Unable to reach server.');
+      })
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSignOut = async () => {
+    await logoutStaff();
+    clearDraftLocally();
+    setStaffUser(null);
+    setAuthError('');
+  };
+
+  const handleForceLogin = (message: string) => {
+    clearDraftLocally();
+    setStaffUser(null);
+    setAuthError(message);
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-bm-canvas flex items-center justify-center p-6">
+        <div className="inline-flex items-center gap-2.5 text-sm font-semibold text-bm-navy">
+          <Loader2 className="w-5 h-5 animate-spin text-bm-teal" />
+          <span>{lang === 'ar' ? 'جارٍ التحقق...' : 'Loading BM Car Rental...'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!staffUser) {
+    return (
+      <StaffAuthGate
+        lang={lang}
+        onToggleLang={() => setLang((prev) => (prev === 'en' ? 'ar' : 'en'))}
+        onAuthenticated={(user) => {
+          setStaffUser(user);
+          setPasswordNotConfigured(false);
+          setAuthError('');
+        }}
+        passwordNotConfigured={passwordNotConfigured}
+        emailConfigured={emailConfigured}
+        company={company}
+        initialError={authError}
+      />
+    );
+  }
+
+  return (
+    <MainAgreementApp
+      lang={lang}
+      setLang={setLang}
+      staffUser={staffUser}
+      onSignOut={handleSignOut}
+      onForceLogin={handleForceLogin}
+      onCompanyUpdated={(settings: AppSettings) => {
+        setCompany({
+          name: settings.companyName,
+          nameAr: settings.companyNameAr,
+          phone: settings.companyPhone,
+          email: settings.companyEmail,
+          defaultLanguage: settings.defaultLanguage,
+        });
+      }}
+      onSessionExpired={() => {
+        setStaffUser(null);
+        setAuthError(t(lang).sessionExpired);
+      }}
+    />
+  );
+}
+
+// Main authenticated portal workspace
+
+function MainAgreementApp({
+  lang,
+  setLang,
+  staffUser,
+  onSignOut,
+  onForceLogin,
+  onCompanyUpdated,
+  onSessionExpired,
+}: {
+  lang: Language;
+  setLang: React.Dispatch<React.SetStateAction<Language>>;
+  staffUser: StaffUser;
+  onSignOut: () => Promise<void>;
+  onForceLogin: (message: string) => void;
+  onCompanyUpdated: (settings: AppSettings) => void;
+  onSessionExpired: () => void;
+}) {
   const [view, setView] = useState<AppView>('wizard');
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [previewPage, setPreviewPage] = useState<number>(1);
@@ -110,7 +257,13 @@ function MainAgreementApp() {
   const [exportingPdf, setExportingPdf] = useState(false);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [formError, setFormError] = useState('');
+  const [serverError, setServerError] = useState('');
+  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [creatingLink, setCreatingLink] = useState(false);
+  const [revokingLink, setRevokingLink] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [shareModalData, setShareModalData] = useState<ActiveShareData | null>(null);
 
   const captureRefs = useRef<Array<HTMLDivElement | null>>([]);
   const copy = t(lang);
@@ -118,23 +271,28 @@ function MainAgreementApp() {
   const totals = useMemo(() => computeAgreementTotals(agreement), [agreement]);
 
   useEffect(() => {
-    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
-    document.documentElement.lang = isAr ? 'ar' : 'en';
-  }, [isAr]);
-
-  useEffect(() => {
     let mounted = true;
-    fetchAgreements().then((list) => {
-      if (!mounted) return;
-      setAgreements(list);
-      const hasDraft = Boolean(loadDraftLocally());
-      if (!hasDraft && list.length > 0) {
-        setAgreement((prev) => ({
-          ...prev,
-          agreementNumber: getNextAgreementNumber(list),
-        }));
-      }
-    });
+    fetchAgreements()
+      .then((list) => {
+        if (!mounted) return;
+        setServerError('');
+        setAgreements(list);
+        const hasDraft = Boolean(loadDraftLocally());
+        if (!hasDraft && list.length > 0) {
+          setAgreement((prev) => ({
+            ...prev,
+            agreementNumber: getNextAgreementNumber(list),
+          }));
+        }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        if (err instanceof ApiError && err.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        setServerError(err instanceof Error ? err.message : copy.serverLoadFailed);
+      });
     return () => {
       mounted = false;
     };
@@ -240,8 +398,21 @@ function MainAgreementApp() {
     }));
   };
 
-  const persistAgreement = async (statusOverride?: RentalAgreement['status']) => {
+  const handleApiError = (err: unknown, fallbackMessage: string) => {
+    if (err instanceof ApiError && err.status === 401) {
+      onSessionExpired();
+      return;
+    }
+    const msg = err instanceof Error && err.message ? err.message : fallbackMessage;
+    setServerError(msg);
+    showToast(msg, 'err');
+  };
+
+  const persistAgreement = async (
+    statusOverride?: RentalAgreement['status']
+  ): Promise<RentalAgreement | null> => {
     setSaving(true);
+    setServerError('');
     const derivedStatus: RentalAgreement['status'] =
       statusOverride ||
       (agreement.status === 'returned'
@@ -249,24 +420,34 @@ function MainAgreementApp() {
         : agreement.hirerSignature
           ? 'signed'
           : 'draft');
-    const saved = await saveAgreementRecord({
-      ...agreement,
-      sameAsRenter: false,
-      hirerName: agreement.hirerName || agreement.renterName,
-      status: derivedStatus,
-    });
-    setAgreement(saved);
-    setAgreements((prev) => {
-      const rest = prev.filter((item) => item.id !== saved.id);
-      return [saved, ...rest];
-    });
-    setSaving(false);
-    return saved;
+    try {
+      const saved = await saveAgreementRecord({
+        ...agreement,
+        sameAsRenter: false,
+        hirerName: agreement.hirerName || agreement.renterName,
+        status: derivedStatus,
+      });
+      setAgreement(saved);
+      setAgreements((prev) => {
+        const rest = prev.filter((item) => item.id !== saved.id);
+        return [saved, ...rest];
+      });
+      setHasUnsavedDraft(false);
+      return saved;
+    } catch (err) {
+      setHasUnsavedDraft(true);
+      handleApiError(err, copy.serverSaveFailed);
+      return null;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveDraft = async () => {
-    await persistAgreement();
-    showToast(`${copy.saved} · #${agreement.agreementNumber}`);
+    const saved = await persistAgreement();
+    if (saved) {
+      showToast(`${copy.saved} · #${saved.agreementNumber}`);
+    }
   };
 
   const handleGoStep = async (target: 1 | 2 | 3 | 4) => {
@@ -329,7 +510,10 @@ function MainAgreementApp() {
     const copyItem: RentalAgreement = {
       ...item,
       id: `agr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      signToken: Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
+      signToken: '',
+      signTokenActive: false,
+      signTokenExpiresAt: null,
+      signTokenUsedAt: null,
       agreementNumber: nextNum,
       status: 'draft',
       sameAsRenter: false,
@@ -340,21 +524,30 @@ function MainAgreementApp() {
       updatedAt: now,
       signedAt: undefined,
     };
-    const saved = await saveAgreementRecord(copyItem);
-    setAgreements((prev) => [saved, ...prev]);
-    setAgreement(saved);
-    setView('wizard');
-    setStep(1);
-    showToast(`#${saved.agreementNumber} created`);
+    try {
+      const saved = await saveAgreementRecord(copyItem);
+      setAgreements((prev) => [saved, ...prev]);
+      setAgreement(saved);
+      setHasUnsavedDraft(false);
+      setView('wizard');
+      setStep(1);
+      showToast(`#${saved.agreementNumber} created`);
+    } catch (err) {
+      handleApiError(err, copy.serverSaveFailed);
+    }
   };
 
   const handleDelete = async (id: string) => {
-    await deleteAgreementRecord(id);
-    setAgreements((prev) => prev.filter((item) => item.id !== id));
-    if (agreement.id === id) {
-      handleStartNew();
+    try {
+      await deleteAgreementRecord(id);
+      setAgreements((prev) => prev.filter((item) => item.id !== id));
+      if (agreement.id === id) {
+        handleStartNew();
+      }
+      showToast(isAr ? 'تم حذف العقد' : 'Agreement deleted');
+    } catch (err) {
+      handleApiError(err, copy.serverDeleteFailed);
     }
-    showToast(isAr ? 'تم حذف العقد' : 'Agreement deleted');
   };
 
   const handleMarkReturned = async (item: RentalAgreement) => {
@@ -363,9 +556,13 @@ function MainAgreementApp() {
       status: 'returned',
       inChargeReceiptDate: item.inChargeReceiptDate || new Date().toISOString().slice(0, 10),
     };
-    const saved = await saveAgreementRecord(updated);
-    setAgreements((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
-    showToast(`#${saved.agreementNumber} · ${copy.returned}`);
+    try {
+      const saved = await saveAgreementRecord(updated);
+      setAgreements((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
+      showToast(`#${saved.agreementNumber} · ${copy.returned}`);
+    } catch (err) {
+      handleApiError(err, copy.serverSaveFailed);
+    }
   };
 
   const getExpiryWarning = (dateStr: string): string => {
@@ -427,31 +624,104 @@ function MainAgreementApp() {
     return { code: '', digits: raw || '' };
   };
 
-  const buildSigningUrl = (target: RentalAgreement) => {
+  const buildSigningUrlFromToken = (token: string) => {
     const base = window.location.origin + window.location.pathname;
-    return `${base}?sign=${encodeURIComponent(target.signToken)}`;
+    return `${base}?sign=${encodeURIComponent(token)}`;
+  };
+
+  const issueFreshSigningLink = async (
+    target: RentalAgreement,
+    options?: { reissueRevision?: boolean }
+  ): Promise<ActiveShareData | null> => {
+    setCreatingLink(true);
+    try {
+      const link = await createSigningLink(target.id, options);
+      const updated: RentalAgreement = {
+        ...target,
+        status: link.status,
+        signTokenActive: true,
+        signTokenExpiresAt: link.expiresAt,
+        linkExpiresAt: link.expiresAt,
+        linkCreatedAt: new Date().toISOString(),
+        accessStatus: link.accessStatus || 'active',
+        revisionNo: link.revisionNo,
+        signTokenUsedAt: null,
+      };
+      setAgreement((prev) => (prev.id === updated.id ? updated : prev));
+      setAgreements((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      return {
+        agreement: updated,
+        url: buildSigningUrlFromToken(link.token),
+        accessCode: link.accessCode,
+        expiresAt: link.expiresAt,
+        revisionNo: link.revisionNo,
+        accessStatus: link.accessStatus || 'active',
+      };
+    } catch (err) {
+      handleApiError(err, isAr ? 'تعذر إنشاء رابط التوقيع.' : 'Could not generate signing link.');
+      return null;
+    } finally {
+      setCreatingLink(false);
+    }
+  };
+
+  const openShareAccessModal = async (
+    target: RentalAgreement,
+    options?: { reissueRevision?: boolean }
+  ) => {
+    const share = await issueFreshSigningLink(target, options);
+    if (share) {
+      setShareModalData(share);
+      showToast(copy.linkGenerated);
+    }
   };
 
   const handleCopySigningLink = async () => {
     const saved = await persistAgreement(
       agreement.hirerSignature ? 'signed' : 'awaiting_signature'
     );
-    const url = buildSigningUrl(saved);
+    if (!saved) return;
+    await openShareAccessModal(saved, saved.hirerSignature ? { reissueRevision: true } : undefined);
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleRevokeLinkFor = async (target: RentalAgreement) => {
+    setRevokingLink(true);
     try {
-      await navigator.clipboard.writeText(url);
-      setCopiedLink(true);
-      showToast(isAr ? 'تم نسخ رابط التوقيع' : 'Signing link copied');
-      window.setTimeout(() => setCopiedLink(false), 2400);
-    } catch {
-      showToast(url, 'ok');
+      await revokeSigningLink(target.id);
+      const patch = {
+        signTokenActive: false,
+        accessStatus: 'revoked' as const,
+      };
+      setAgreement((prev) => (prev.id === target.id ? { ...prev, ...patch } : prev));
+      setAgreements((prev) =>
+        prev.map((a) => (a.id === target.id ? { ...a, ...patch } : a))
+      );
+      setShareModalData((prev) =>
+        prev && prev.agreement.id === target.id
+          ? { ...prev, accessStatus: 'revoked', accessCode: '' }
+          : prev
+      );
+      showToast(copy.linkRevoked);
+    } catch (err) {
+      handleApiError(err, isAr ? 'تعذر إلغاء الرابط.' : 'Could not revoke signing link.');
+    } finally {
+      setRevokingLink(false);
     }
   };
 
+  const handleRevokeActiveLink = async () => {
+    await handleRevokeLinkFor(agreement);
+  };
+
   const handleCopySummary = async () => {
-    const signUrl = buildSigningUrl(agreement);
+    const saved = await persistAgreement();
+    if (!saved) return;
+    const targetTotals = computeAgreementTotals(saved);
     const text = isAr
-      ? `بن محمد لتأجير السيارات — عقد #${agreement.agreementNumber}\nالمستأجر: ${agreement.renterName || '—'}\nالهاتف: ${agreement.countryCode} ${agreement.telephone}\nالسيارة: ${agreement.typeOfVehicle} (${agreement.plateNumber || '—'})\nالفترة: ${formatDisplayDate(agreement.fromDate)} → ${formatDisplayDate(agreement.toDate)}\nالمجموع: ${formatOmr(totals.grandTotalOmr)} ر.ع | المتبقي: ${formatOmr(totals.balanceOmr)} ر.ع\nرابط التوقيع: ${signUrl}`
-      : `${COMPANY_INFO.nameEn} — No. ${agreement.agreementNumber}\nRenter: ${agreement.renterName || '—'}\nTel: ${agreement.countryCode} ${agreement.telephone}\nVehicle: ${agreement.typeOfVehicle} (${agreement.plateNumber || '—'})\nPeriod: ${formatDisplayDate(agreement.fromDate)} – ${formatDisplayDate(agreement.toDate)}\nTotal: ${formatOmr(totals.grandTotalOmr)} OMR | Balance: ${formatOmr(totals.balanceOmr)} OMR\nSign link: ${signUrl}`;
+      ? `بن محمد لتأجير السيارات — عقد #${saved.agreementNumber}\nالمستأجر: ${saved.renterName || '—'}\nالهاتف: ${saved.countryCode} ${saved.telephone}\nالسيارة: ${saved.typeOfVehicle} (${saved.plateNumber || '—'})\nالفترة: ${formatDisplayDate(saved.fromDate)} → ${formatDisplayDate(saved.toDate)}\nالمجموع: ${formatOmr(targetTotals.grandTotalOmr)} ر.ع | المتبقي: ${formatOmr(targetTotals.balanceOmr)} ر.ع`
+      : `${COMPANY_INFO.nameEn} — No. ${saved.agreementNumber}\nRenter: ${saved.renterName || '—'}\nTel: ${saved.countryCode} ${saved.telephone}\nVehicle: ${saved.typeOfVehicle} (${saved.plateNumber || '—'})\nPeriod: ${formatDisplayDate(saved.fromDate)} – ${formatDisplayDate(saved.toDate)}\nTotal: ${formatOmr(targetTotals.grandTotalOmr)} OMR | Balance: ${formatOmr(targetTotals.balanceOmr)} OMR`;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -460,24 +730,24 @@ function MainAgreementApp() {
     showToast(copy.summaryCopied);
   };
 
-  const buildWhatsAppHref = (target: RentalAgreement) => {
-    const targetTotals = computeAgreementTotals(target);
-    const phoneDigits = `${target.countryCode}${target.telephone}`.replace(/\D/g, '');
-    const signUrl = buildSigningUrl(target);
-    const msg = isAr
-      ? `مرحباً ${target.renterName || ''}،\nتفاصيل عقد تأجير السيارة من بن محمد لتأجير السيارات:\nرقم العقد: #${target.agreementNumber}\nالسيارة: ${target.typeOfVehicle} (${target.plateNumber})\nالفترة: ${formatDisplayDate(target.fromDate)} إلى ${formatDisplayDate(target.toDate)}\nالمجموع: ${formatOmr(targetTotals.grandTotalOmr)} ر.ع\n\nيرجى مراجعة العقد والتوقيع عبر الرابط:\n${signUrl}`
-      : `Hello ${target.renterName || ''},\nYour car rental agreement from ${COMPANY_INFO.nameEn}:\nNo.: ${target.agreementNumber}\nVehicle: ${target.typeOfVehicle} (${target.plateNumber})\nPeriod: ${formatDisplayDate(target.fromDate)} – ${formatDisplayDate(target.toDate)}\nTotal: ${formatOmr(targetTotals.grandTotalOmr)} OMR\n\nPlease review and sign your agreement here:\n${signUrl}`;
-    const encoded = encodeURIComponent(msg);
-    return phoneDigits ? `https://wa.me/${phoneDigits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  const handleShareWhatsAppCurrent = async () => {
+    const saved = await persistAgreement(
+      agreement.hirerSignature ? 'signed' : 'awaiting_signature'
+    );
+    if (!saved) return;
+    await openShareAccessModal(saved, saved.hirerSignature ? { reissueRevision: true } : undefined);
   };
 
   const handleDownloadPdf = async () => {
     setExportingPdf(true);
     try {
-      await persistAgreement();
+      const saved = await persistAgreement();
+      if (!saved) {
+        return;
+      }
       await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
       const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
-      const filename = `BM-Car-Rental-Agreement-${agreement.agreementNumber || '0000'}.pdf`;
+      const filename = `BM-Car-Rental-Agreement-${saved.agreementNumber || '0000'}.pdf`;
       await exportContractPagesToPdf(pages, filename);
       showToast(`${filename} downloaded`);
     } catch (err) {
@@ -493,22 +763,42 @@ function MainAgreementApp() {
     }
   };
 
+  const handleDownloadPdfFromHistory = async (item: RentalAgreement) => {
+    setAgreement({ ...item, sameAsRenter: false });
+    setExportingPdf(true);
+    try {
+      await new Promise((r) =>
+        window.requestAnimationFrame(() =>
+          window.requestAnimationFrame(() => window.requestAnimationFrame(r))
+        )
+      );
+      const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
+      const filename = `BM-Car-Rental-Agreement-${item.agreementNumber || '0000'}.pdf`;
+      await exportContractPagesToPdf(pages, filename);
+      showToast(`${filename} downloaded`);
+    } catch {
+      showToast(
+        isAr
+          ? 'تعذر إنشاء ملف PDF، جرب فتح العقد ثم الطباعة.'
+          : 'Could not generate PDF directly. Open the agreement and try Print / Save PDF.',
+        'err'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const handlePrintPdf = async () => {
-    await persistAgreement();
+    const saved = await persistAgreement();
+    if (!saved) return;
     window.print();
   };
 
-  const handleShareFromHistory = async (item: RentalAgreement) => {
-    const saved = await saveAgreementRecord({
-      ...item,
-      status: item.hirerSignature ? item.status : 'awaiting_signature',
-    });
-    const href = buildWhatsAppHref(saved);
-    const link = document.createElement('a');
-    link.href = href;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.click();
+  const handleShareFromHistory = async (
+    item: RentalAgreement,
+    options?: { reissueRevision?: boolean }
+  ) => {
+    await openShareAccessModal(item, options);
   };
 
   return (
@@ -552,7 +842,7 @@ function MainAgreementApp() {
             </button>
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleDownloadPdf}
@@ -567,9 +857,46 @@ function MainAgreementApp() {
               <span className="hidden sm:inline">{copy.downloadPdf}</span>
               <span className="sm:hidden">PDF</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              title={copy.settingsTitle}
+              aria-label={copy.settingsTitle}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={`${copy.signOut} (${staffUser.email})`}
+              aria-label={copy.signOut}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
           </div>
         </div>
       </header>
+
+      {/* Temporary Password Reminder Banner */}
+      {staffUser.isTemporaryPassword && (
+        <div className="no-print bg-amber-50 border-b border-amber-200 px-4 py-2">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span>{copy.tempPasswordBanner}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="font-semibold text-amber-900 underline hover:text-bm-navy cursor-pointer shrink-0"
+            >
+              {copy.openSettings}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="no-print flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 md:pb-10">
@@ -583,7 +910,9 @@ function MainAgreementApp() {
             onDelete={handleDelete}
             onMarkReturned={handleMarkReturned}
             onCreateNew={handleStartNew}
-            onShareWhatsApp={handleShareFromHistory}
+            onManageAccess={handleShareFromHistory}
+            onRevokeAccess={handleRevokeLinkFor}
+            onDownloadPdf={handleDownloadPdfFromHistory}
           />
         ) : (
           <div className="space-y-5">
@@ -691,6 +1020,32 @@ function MainAgreementApp() {
                 })}
               </ol>
             </nav>
+
+            {serverError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-medium text-red-800 flex items-center justify-between gap-3"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{serverError}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setServerError('')}
+                  className="text-xs font-semibold underline shrink-0 cursor-pointer"
+                >
+                  {isAr ? 'إخفاء' : 'Dismiss'}
+                </button>
+              </div>
+            )}
+
+            {hasUnsavedDraft && !serverError && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2 text-xs font-semibold text-amber-800 flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{copy.unsavedDraft}</span>
+              </div>
+            )}
 
             {formError && (
               <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-medium text-red-800">
@@ -1810,26 +2165,26 @@ function MainAgreementApp() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <a
-                    href={buildWhatsAppHref(agreement)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => {
-                      void persistAgreement(
-                        agreement.hirerSignature ? 'signed' : 'awaiting_signature'
-                      );
-                    }}
-                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  <button
+                    type="button"
+                    onClick={handleShareWhatsAppCurrent}
+                    disabled={creatingLink || saving}
+                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
                   >
-                    <MessageCircle className="w-4 h-4 text-bm-teal" />
+                    {creatingLink ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-bm-teal" />
+                    ) : (
+                      <MessageCircle className="w-4 h-4 text-bm-teal" />
+                    )}
                     <span>{copy.shareWhatsApp}</span>
                     <ExternalLink className="w-3.5 h-3.5 text-bm-muted" />
-                  </a>
+                  </button>
 
                   <button
                     type="button"
                     onClick={handleCopySigningLink}
-                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    disabled={creatingLink || saving}
+                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
                   >
                     {copiedLink ? (
                       <Check className="w-4 h-4 text-bm-teal" />
@@ -1842,12 +2197,36 @@ function MainAgreementApp() {
                   <button
                     type="button"
                     onClick={handleCopySummary}
-                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    disabled={creatingLink || saving}
+                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
                   >
                     <ClipboardCopy className="w-4 h-4 text-bm-navy" />
                     <span>{copy.copySummary}</span>
                   </button>
                 </div>
+
+                {agreement.signTokenActive && agreement.signTokenExpiresAt && (
+                  <div className="rounded-xl bg-white border border-bm-border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-bm-muted">
+                    <span>
+                      {copy.linkExpiresLabel}:{' '}
+                      <strong className="font-mono text-bm-navy tabular-nums">
+                        {new Date(agreement.signTokenExpiresAt).toLocaleString(
+                          isAr ? 'ar-OM' : 'en-GB',
+                          { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }
+                        )}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleRevokeActiveLink}
+                      disabled={revokingLink}
+                      className="inline-flex items-center gap-1 font-semibold text-red-700 hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      <span>{copy.revokeLink}</span>
+                    </button>
+                  </div>
+                )}
 
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1940,6 +2319,41 @@ function MainAgreementApp() {
           </button>
         </div>
       </nav>
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <SettingsModal
+          lang={lang}
+          onClose={() => setShowSettings(false)}
+          onSettingsChanged={onCompanyUpdated}
+          onSignOut={onSignOut}
+          onForceLogin={onForceLogin}
+          onShowToast={showToast}
+        />
+      )}
+
+      {/* Secure Customer Access Sharing Modal */}
+      {shareModalData && (
+        <ShareAccessModal
+          data={shareModalData}
+          lang={lang}
+          busy={creatingLink || revokingLink}
+          onClose={() => setShareModalData(null)}
+          onRegenerate={async () => {
+            const refreshed = await issueFreshSigningLink(
+              shareModalData.agreement,
+              shareModalData.agreement.hirerSignature ? { reissueRevision: true } : undefined
+            );
+            if (refreshed) {
+              setShareModalData(refreshed);
+              showToast(copy.linkGenerated);
+            }
+          }}
+          onRevoke={async () => {
+            await handleRevokeLinkFor(shareModalData.agreement);
+          }}
+        />
+      )}
 
       {/* Toast */}
       {toast && (

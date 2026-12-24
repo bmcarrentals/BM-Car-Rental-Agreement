@@ -1,0 +1,15 @@
+# Copy to .dev.vars for local Cloudflare Wrangler Pages testing (never commit .dev.vars)
+INITIAL_ADMIN_PASSWORD="change-this-strong-initial-password"
+RECOVERY_EMAIL="owner@example.com"
+ACCESS_CODE_SECRET="replace-with-32-plus-random-bytes-hex"
+APP_ORIGIN="http://localhost:8788"
+
+# Real email provider (brevo or resend)
+EMAIL_PROVIDER="brevo"
+BREVO_API_KEY=""
+RESEND_API_KEY=""
+EMAIL_FROM="no-reply@your-domain.com"
+EMAIL_FROM_NAME="BM Car Rental"
+
+SIGN_TOKEN_TTL_HOURS="24"
+SESSION_TTL_HOURS="24"

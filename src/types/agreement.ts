@@ -22,9 +22,20 @@ export interface UploadedDocImage {
   addedAt: string;
 }
 
+export type CustomerAccessStatus = 'none' | 'active' | 'expired' | 'revoked' | 'locked' | 'signed';
+
 export interface RentalAgreement {
   id: string;
   signToken: string;
+  signTokenExpiresAt?: string | null;
+  signTokenActive?: boolean;
+  signTokenUsedAt?: string | null;
+  accessStatus?: CustomerAccessStatus;
+  linkCreatedAt?: string | null;
+  linkExpiresAt?: string | null;
+  revisionNo?: number;
+  failedAttempts?: number;
+  maxAttempts?: number;
   status: AgreementStatus;
   createdAt: string;
   updatedAt: string;
@@ -280,7 +291,7 @@ export function createEmptyAgreement(nextNumber: string): RentalAgreement {
 
   return {
     id: `agr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    signToken: Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
+    signToken: '',
     status: 'draft',
     createdAt: now,
     updatedAt: now,

@@ -1,9 +1,20 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileWarning, Globe } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  FileWarning,
+  Globe,
+  Loader2,
+  Lock,
+  LogOut,
+  Phone,
+  ShieldCheck,
+} from 'lucide-react';
 import { BmLogo } from './BmLogo';
+import { ContractDocument } from './ContractDocument';
 import { SignaturePad } from './SignaturePad';
 import { VehicleDamageDiagram } from './VehicleDamageDiagram';
-import { COMPANY_INFO, ENGLISH_TERMS, ARABIC_TERMS } from '../data/contractTerms';
+import { ARABIC_TERMS, COMPANY_INFO, ENGLISH_TERMS } from '../data/contractTerms';
 import {
   computeAgreementTotals,
   formatDisplayDate,
@@ -12,7 +23,17 @@ import {
   type LeftDocOption,
   type RentalAgreement,
 } from '../types/agreement';
-import { fetchBySignToken, submitRemoteSignature } from '../utils/storage';
+import {
+  ApiError,
+  checkCustomerLinkStatus,
+  fetchCustomerAgreement,
+  logoutCustomer,
+  submitCustomerSignature,
+  verifyCustomerAccessCode,
+  type CompanyBranding,
+  type CustomerLinkStatus,
+} from '../utils/storage';
+import { exportContractPagesToPdf } from '../utils/pdfExport';
 
 interface RemoteSignViewProps {
   token: string;
@@ -20,16 +41,31 @@ interface RemoteSignViewProps {
 
 export function RemoteSignView({ token }: RemoteSignViewProps) {
   const [lang, setLang] = useState<Language>('en');
-  const [loading, setLoading] = useState(true);
+  const [stage, setStage] = useState<'checking' | 'code_gate' | 'verified' | 'unavailable'>(
+    'checking'
+  );
+  const [linkStatus, setLinkStatus] = useState<CustomerLinkStatus | null>(null);
+  const [company, setCompany] = useState<CompanyBranding | undefined>(undefined);
+
+  // 4-digit access code boxes
+  const [digits, setDigits] = useState<[string, string, string, string]>(['', '', '', '']);
+  const digitRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [remainingAttempts, setRemainingAttempts] = useState<number | undefined>(undefined);
+
+  // Verified agreement state (NEVER loaded before code verification succeeds)
   const [agreement, setAgreement] = useState<RentalAgreement | null>(null);
-  const [error, setError] = useState('');
+  const [canSign, setCanSign] = useState(false);
   const [hirerName, setHirerName] = useState('');
   const [signature, setSignature] = useState('');
   const [leftDoc, setLeftDoc] = useState<LeftDocOption>('none');
   const [agreedTerms, setAgreedTerms] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const captureRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const isAr = lang === 'ar';
 
@@ -40,143 +76,443 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    fetchBySignToken(token).then((found) => {
+    setStage('checking');
+    setVerifyError('');
+
+    checkCustomerLinkStatus(token).then(async (status) => {
       if (!active) return;
-      if (!found) {
-        setError(
-          isAr
-            ? 'رابط التوقيع غير صالح أو انتهت صلاحيته.'
-            : 'This signing link is invalid or has expired.'
-        );
-      } else {
-        setAgreement(found);
-        setHirerName(found.hirerName || found.renterName || '');
-        setLeftDoc(found.leftDocumentOption || 'none');
-        if (found.status === 'signed' && found.hirerSignature) {
-          setSignature(found.hirerSignature);
-          setSubmitted(true);
-        }
+      setLinkStatus(status);
+      if (status.company) {
+        setCompany(status.company);
       }
-      setLoading(false);
+      if (typeof status.remainingAttempts === 'number') {
+        setRemainingAttempts(status.remainingAttempts);
+      }
+
+      if (!status.valid) {
+        setStage('unavailable');
+        return;
+      }
+
+      // If browser already has a valid scoped customer session cookie for this link, try loading it
+      try {
+        const res = await fetchCustomerAgreement();
+        if (!active) return;
+        setAgreement(res.agreement);
+        setCanSign(res.canSign);
+        setHirerName(res.agreement.hirerName || res.agreement.renterName || '');
+        setLeftDoc(res.agreement.leftDocumentOption || 'none');
+        setStage('verified');
+      } catch {
+        if (!active) return;
+        setStage('code_gate');
+        window.setTimeout(() => digitRefs.current[0]?.focus(), 100);
+      }
     });
+
     return () => {
       active = false;
     };
   }, [token]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const setDigitAt = (index: number, raw: string) => {
+    const cleaned = raw.replace(/\D/g, '');
+    if (cleaned.length > 1) {
+      // Handle paste / autocomplete across all 4 boxes
+      const chars = cleaned.slice(0, 4).split('');
+      const next: [string, string, string, string] = ['', '', '', ''];
+      chars.forEach((ch, idx) => {
+        next[idx] = ch;
+      });
+      setDigits(next);
+      setVerifyError('');
+      const focusIdx = Math.min(chars.length, 3);
+      digitRefs.current[focusIdx]?.focus();
+      return;
+    }
+
+    const next: [string, string, string, string] = [...digits] as [string, string, string, string];
+    next[index] = cleaned;
+    setDigits(next);
+    setVerifyError('');
+
+    if (cleaned && index < 3) {
+      digitRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleDigitKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace' && !digits[index] && index > 0) {
+      digitRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      digitRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 3) {
+      digitRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleVerifySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const code = digits.join('');
+    if (code.length !== 4) {
+      setVerifyError(
+        isAr ? 'يرجى إدخال رمز الدخول المكون من ٤ أرقام.' : 'Please enter the 4-digit access code.'
+      );
+      return;
+    }
+
+    setVerifying(true);
+    setVerifyError('');
+    try {
+      await verifyCustomerAccessCode(token, code);
+      const data = await fetchCustomerAgreement();
+      setAgreement(data.agreement);
+      setCanSign(data.canSign);
+      setHirerName(data.agreement.hirerName || data.agreement.renterName || '');
+      setLeftDoc(data.agreement.leftDocumentOption || 'none');
+      setDigits(['', '', '', '']);
+      setStage('verified');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setVerifyError(err.message);
+        if (typeof err.remainingAttempts === 'number') {
+          setRemainingAttempts(err.remainingAttempts);
+        }
+        if (err.status === 423 || err.status === 410 || err.status === 403) {
+          setLinkStatus((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  valid: false,
+                  status:
+                    err.status === 423
+                      ? 'locked'
+                      : err.status === 410
+                        ? 'expired'
+                        : 'revoked',
+                  error: err.message,
+                }
+              : prev
+          );
+          setStage('unavailable');
+        }
+      } else {
+        setVerifyError(
+          isAr ? 'تعذر التحقق من الرمز. يرجى المحاولة مرة أخرى.' : 'Verification failed. Please try again.'
+        );
+      }
+      setDigits(['', '', '', '']);
+      digitRefs.current[0]?.focus();
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleSignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitError('');
     if (!signature) {
-      setError(isAr ? 'يرجى التوقيع في المربع أدناه.' : 'Please sign in the box below.');
+      setSubmitError(isAr ? 'يرجى التوقيع في المربع أدناه.' : 'Please sign in the box below.');
       return;
     }
     if (!agreedTerms) {
-      setError(isAr ? 'يرجى الموافقة على شروط العقد.' : 'Please confirm you agree to the rental terms.');
+      setSubmitError(
+        isAr ? 'يرجى الموافقة على شروط العقد.' : 'Please confirm you agree to the rental terms.'
+      );
       return;
     }
-    setError('');
+
     setSubmitting(true);
-    const result = await submitRemoteSignature(token, {
-      hirerSignature: signature,
-      hirerName: hirerName.trim(),
-      leftDocumentOption: leftDoc,
-      agreedTerms: true,
-    });
-    setSubmitting(false);
-    if (result.error) {
-      setError(result.error);
-      return;
+    try {
+      const updated = await submitCustomerSignature({
+        hirerSignature: signature,
+        hirerName: hirerName.trim(),
+        leftDocumentOption: leftDoc,
+        agreedTerms: true,
+      });
+      setAgreement(updated);
+      setCanSign(false);
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر حفظ التوقيع.'
+            : 'Could not submit your signature.'
+      );
+    } finally {
+      setSubmitting(false);
     }
-    if (result.agreement) {
-      setAgreement(result.agreement);
-    }
-    setSubmitted(true);
   };
+
+  const handleDownloadPdf = async () => {
+    if (!agreement) return;
+    setExportingPdf(true);
+    try {
+      await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
+      const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
+      const filename = `BM-Car-Rental-Agreement-${agreement.agreementNumber || '0000'}.pdf`;
+      await exportContractPagesToPdf(pages, filename);
+    } catch {
+      window.print();
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logoutCustomer();
+    setAgreement(null);
+    setCanSign(false);
+    setSignature('');
+    setStage('code_gate');
+  };
+
+  const contactPhone = (company?.phone || COMPANY_INFO.phones[0] || '').replace(/\s+/g, '');
+  const contactDigits = contactPhone.replace(/\D/g, '');
+  const brandName = isAr
+    ? company?.nameAr || COMPANY_INFO.nameAr
+    : company?.name || COMPANY_INFO.shortEn;
+
+  const unavailableHeading = (() => {
+    switch (linkStatus?.status) {
+      case 'locked':
+        return isAr ? 'تم قفل رابط الدخول مؤقتاً' : 'Access Temporarily Locked';
+      case 'expired':
+        return isAr ? 'انتهت صلاحية رابط الدخول' : 'Access Link Expired';
+      case 'revoked':
+        return isAr ? 'تم إلغاء رابط الدخول' : 'Access Link Revoked';
+      case 'signed':
+        return isAr ? 'تم توقيع العقد مسبقاً' : 'Agreement Already Signed';
+      default:
+        return isAr ? 'الرابط غير صالح' : 'Access Link Unavailable';
+    }
+  })();
 
   const totals = agreement ? computeAgreementTotals(agreement) : null;
 
   return (
     <div className="min-h-screen bg-bm-canvas pb-12">
-      <header className="bg-bm-navy text-white px-4 py-3.5 sticky top-0 z-20 shadow-sm">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <BmLogo variant="onDark" className="h-8 w-auto shrink-0" />
-            <span className="font-bold text-sm truncate">
-              {isAr ? COMPANY_INFO.nameAr : COMPANY_INFO.shortEn}
-            </span>
+      <header className="no-print bg-bm-navy text-white px-4 py-3.5 sticky top-0 z-20 shadow-sm">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BmLogo variant="onDark" className="h-7 w-auto shrink-0" />
+            <span className="font-bold text-sm truncate">{brandName}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setLang(isAr ? 'en' : 'ar')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Globe className="w-3.5 h-3.5" />
-            {isAr ? 'EN' : 'العربية'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang(isAr ? 'en' : 'ar')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>{isAr ? 'EN' : 'العربية'}</span>
+            </button>
+            {stage === 'verified' && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={isAr ? 'تسجيل الخروج' : 'Sign Out'}
+                aria-label={isAr ? 'تسجيل الخروج' : 'Sign Out'}
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto px-4 pt-6">
-        {loading ? (
-          <div className="bg-white rounded-2xl border border-bm-border p-8 text-center text-sm text-bm-muted">
-            {isAr ? 'جارٍ تحميل العقد...' : 'Loading rental agreement...'}
-          </div>
-        ) : !agreement ? (
-          <div className="bg-white rounded-2xl border border-bm-border p-8 text-center space-y-3">
-            <FileWarning className="w-10 h-10 text-amber-600 mx-auto" />
-            <h1 className="text-lg font-bold text-bm-navy">
-              {isAr ? 'تعذر العثور على العقد' : 'Agreement Not Found'}
-            </h1>
-            <p className="text-sm text-bm-muted">{error}</p>
-          </div>
-        ) : submitted ? (
-          <div className="bg-white rounded-2xl border border-bm-border p-8 text-center space-y-4">
-            <CheckCircle2 className="w-12 h-12 text-bm-teal mx-auto" />
-            <h1 className="text-xl font-bold text-bm-navy">
-              {isAr ? 'تم توقيع العقد بنجاح' : 'Agreement Signed Successfully'}
-            </h1>
+      <main className="no-print max-w-2xl mx-auto px-4 pt-6 sm:pt-8">
+        {stage === 'checking' && (
+          <div className="bg-white rounded-2xl border border-bm-border p-10 text-center space-y-3">
+            <Loader2 className="w-7 h-7 animate-spin text-bm-teal mx-auto" />
             <p className="text-sm text-bm-muted">
-              {isAr
-                ? `شكراً لك ${hirerName || agreement.renterName}. تم استلام توقيعك للعقد رقم #${agreement.agreementNumber}.`
-                : `Thank you ${hirerName || agreement.renterName}. Your signature for Agreement #${agreement.agreementNumber} has been saved.`}
+              {isAr ? 'جارٍ التحقق من الرابط...' : 'Checking secure access link...'}
             </p>
-            {signature && (
-              <div className="max-w-xs mx-auto p-3 border border-bm-border rounded-xl bg-bm-canvas/60">
-                <img
-                  src={signature}
-                  alt="Submitted signature"
-                  referrerPolicy="no-referrer"
-                  className="h-20 mx-auto object-contain"
-                />
+          </div>
+        )}
+
+        {stage === 'unavailable' && (
+          <div className="max-w-md mx-auto bg-white rounded-2xl border border-bm-border p-7 sm:p-8 text-center space-y-4">
+            {linkStatus?.status === 'signed' ? (
+              <CheckCircle2 className="w-12 h-12 text-bm-teal mx-auto" />
+            ) : (
+              <FileWarning className="w-11 h-11 text-amber-600 mx-auto" />
+            )}
+            <h1 className="text-xl font-bold text-bm-navy">{unavailableHeading}</h1>
+            <p className="text-sm text-bm-muted leading-relaxed">
+              {linkStatus?.error ||
+                (isAr
+                  ? 'يرجى التواصل مع شركة بن محمد لتأجير السيارات للحصول على رابط دخول جديد.'
+                  : 'Please contact BM Car Rental if you need a new secure access link.')}
+            </p>
+            {contactDigits && (
+              <a
+                href={`tel:+${contactDigits}`}
+                className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold transition-colors"
+              >
+                <Phone className="w-4 h-4" />
+                <span>{isAr ? 'التواصل مع الشركة' : 'Contact Company'}</span>
+              </a>
+            )}
+          </div>
+        )}
+
+        {stage === 'code_gate' && (
+          <div className="max-w-md mx-auto bg-white rounded-2xl border border-bm-border shadow-sm p-6 sm:p-8 space-y-6">
+            <div className="text-center space-y-3">
+              <div className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-bm-field border border-bm-border/70">
+                <BmLogo variant="brand" className="h-9 w-auto" />
+              </div>
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-bm-teal">
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'تحقق آمن' : 'Two-Factor Verification'}</span>
+                </div>
+                <h1 className="text-xl sm:text-2xl font-bold text-bm-navy">
+                  {isAr ? 'وصول آمن إلى العقد' : 'Secure Agreement Access'}
+                </h1>
+                <p className="text-sm text-bm-muted leading-relaxed">
+                  {isAr
+                    ? 'أدخل رمز الدخول المكون من ٤ أرقام الذي وصلك في رسالة منفصلة لعرض عقدك.'
+                    : 'Enter the 4-digit access code sent to you in a separate message to view your rental agreement.'}
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleVerifySubmit} className="space-y-5">
+              <div className="flex items-center justify-center gap-3" dir="ltr">
+                {digits.map((digit, index) => (
+                  <input
+                    key={index}
+                    ref={(el) => {
+                      digitRefs.current[index] = el;
+                    }}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    autoComplete={index === 0 ? 'one-time-code' : 'off'}
+                    maxLength={4}
+                    value={digit}
+                    onChange={(e) => setDigitAt(index, e.target.value)}
+                    onKeyDown={(e) => handleDigitKeyDown(index, e)}
+                    aria-label={isAr ? `الرقم ${index + 1}` : `Digit ${index + 1} of 4`}
+                    className="w-14 h-16 sm:w-16 sm:h-18 rounded-2xl border-2 border-bm-border bg-bm-canvas text-center font-mono text-3xl font-bold text-bm-navy focus:outline-none focus:border-bm-teal focus:bg-white focus:ring-4 focus:ring-bm-teal/15 transition-all"
+                  />
+                ))}
+              </div>
+
+              {verifyError && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-800 text-center"
+                >
+                  {verifyError}
+                </div>
+              )}
+
+              {typeof remainingAttempts === 'number' && remainingAttempts > 0 && verifyError && (
+                <p className="text-xs text-amber-800 text-center font-medium">
+                  {isAr
+                    ? `المحاولات المتبقية قبل القفل: ${remainingAttempts}`
+                    : `Remaining attempts before temporary lock: ${remainingAttempts}`}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={verifying || digits.join('').length !== 4}
+                className="w-full h-12 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {verifying ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4" />
+                )}
+                <span>{isAr ? 'تحقق ومتابعة' : 'Verify & Continue'}</span>
+              </button>
+            </form>
+
+            {contactDigits && (
+              <div className="pt-3 border-t border-bm-border/70 text-center">
+                <a
+                  href={`tel:+${contactDigits}`}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-bm-muted hover:text-bm-teal transition-colors"
+                >
+                  <Phone className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'هل تحتاج مساعدة؟ تواصل مع الشركة' : 'Need help? Contact Company'}</span>
+                </a>
               </div>
             )}
-            <a
-              href="/"
-              className="inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-bm-teal text-white text-sm font-semibold hover:bg-bm-teal-hover transition-colors"
-            >
-              {isAr ? 'العودة للرئيسية' : 'Back to BM Car Rental'}
-            </a>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+        )}
+
+        {stage === 'verified' && agreement && (
+          <div className="space-y-4">
+            {!canSign && (
+              <div className="bg-bm-teal-tint border border-bm-teal-border rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="w-7 h-7 text-bm-teal shrink-0 mt-0.5" />
+                  <div>
+                    <h1 className="text-base sm:text-lg font-bold text-bm-navy">
+                      {isAr ? 'تم توقيع هذا العقد' : 'Agreement Signed'}
+                    </h1>
+                    <p className="text-xs sm:text-sm text-bm-muted mt-0.5">
+                      {isAr
+                        ? `تم اعتماد توقيعك للعقد رقم #${agreement.agreementNumber}. يمكنك تحميل نسخة PDF أدناه.`
+                        : `Your signature for Agreement #${agreement.agreementNumber} is recorded. You can download your PDF copy below.`}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={exportingPdf}
+                  className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+                >
+                  {exportingPdf ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  <span>{isAr ? 'تحميل PDF' : 'Download PDF'}</span>
+                </button>
+              </div>
+            )}
+
             <div className="bg-white rounded-2xl border border-bm-border p-5 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <h1 className="text-xl font-bold text-bm-navy">
-                    {isAr ? 'توقيع عقد تأجير سيارة' : 'Sign Car Rental Agreement'}
-                  </h1>
+                  <h2 className="text-xl font-bold text-bm-navy">
+                    {canSign
+                      ? isAr
+                        ? 'مراجعة وتوقيع العقد'
+                        : 'Review & Sign Agreement'
+                      : isAr
+                        ? 'ملخص عقد التأجير'
+                        : 'Rental Agreement Summary'}
+                  </h2>
                   <p className="text-xs text-bm-muted mt-0.5 font-mono tabular-nums">
-                    {isAr ? `عقد رقم #${agreement.agreementNumber}` : `Agreement #${agreement.agreementNumber}`}
-                    {' · '}
-                    {formatDisplayDate(agreement.agreementDate)}
+                    #{agreement.agreementNumber} · {formatDisplayDate(agreement.agreementDate)}
                   </p>
                 </div>
+                {canSign && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadPdf}
+                    disabled={exportingPdf}
+                    className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-bm-border text-xs font-semibold text-bm-navy hover:border-bm-teal hover:text-bm-teal cursor-pointer shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>PDF</span>
+                  </button>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-bm-border/70 text-sm">
+              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-bm-border/70 text-sm">
                 <div>
-                  <div className="text-xs text-bm-muted">{isAr ? 'اسم المستأجر' : 'Customer'}</div>
+                  <div className="text-xs text-bm-muted">{isAr ? 'المستأجر' : 'Customer'}</div>
                   <div className="font-semibold text-bm-navy">{agreement.renterName || '—'}</div>
                 </div>
                 <div>
@@ -202,9 +538,9 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
 
             {agreement.damageMarkers.length > 0 && (
               <div className="bg-white rounded-2xl border border-bm-border p-5 space-y-2">
-                <h2 className="text-sm font-bold text-bm-navy">
+                <h3 className="text-sm font-bold text-bm-navy">
                   {isAr ? 'حالة المركبة الموثقة' : 'Recorded Vehicle Inspection'}
-                </h2>
+                </h3>
                 <VehicleDamageDiagram markers={agreement.damageMarkers} compact />
               </div>
             )}
@@ -225,7 +561,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                       : 'Read Full Terms & Conditions'}
                 </button>
                 {showTerms && (
-                  <div className="mt-3 max-h-56 overflow-y-auto rounded-xl bg-bm-field p-3 text-xs leading-relaxed text-bm-navy space-y-1.5 border border-bm-border">
+                  <div className="mt-3 max-h-60 overflow-y-auto rounded-xl bg-bm-field p-3 text-xs leading-relaxed text-bm-navy space-y-1.5 border border-bm-border">
                     {(isAr ? ARABIC_TERMS : ENGLISH_TERMS).map((line, i) => (
                       <p key={i}>{line}</p>
                     ))}
@@ -233,65 +569,108 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-sm font-semibold text-bm-navy">
-                  {isAr ? 'الاسم الكامل للمستأجر' : 'Full Name'}
-                </label>
-                <input
-                  type="text"
-                  value={hirerName}
-                  onChange={(e) => setHirerName(e.target.value)}
-                  className="w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
-                  required
-                />
-              </div>
+              {canSign ? (
+                <form onSubmit={handleSignSubmit} className="space-y-4 pt-2 border-t border-bm-border/70">
+                  <div>
+                    <label className="text-sm font-semibold text-bm-navy block mb-1.5">
+                      {isAr ? 'الاسم الكامل للمستأجر' : 'Full Name'}
+                    </label>
+                    <input
+                      type="text"
+                      value={hirerName}
+                      onChange={(e) => setHirerName(e.target.value)}
+                      className="w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+                      required
+                    />
+                  </div>
 
-              <SignaturePad
-                label={isAr ? 'توقيع المستأجر' : 'Customer Signature'}
-                value={signature}
-                onChange={setSignature}
-                placeholder={isAr ? 'وقّع هنا بإصبعك' : 'Sign here with your finger or mouse'}
-                clearLabel={isAr ? 'مسح' : 'Clear'}
-                required
-              />
+                  <SignaturePad
+                    label={isAr ? 'توقيع المستأجر' : 'Customer Signature'}
+                    value={signature}
+                    onChange={setSignature}
+                    placeholder={isAr ? 'وقّع هنا بإصبعك' : 'Sign here with your finger or mouse'}
+                    clearLabel={isAr ? 'مسح' : 'Clear'}
+                    required
+                  />
 
-              <label className="flex items-start gap-2.5 text-sm text-bm-navy cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={agreedTerms}
-                  onChange={(e) => setAgreedTerms(e.target.checked)}
-                  className="mt-1 w-4 h-4 accent-bm-teal shrink-0"
-                />
-                <span>
-                  {isAr
-                    ? 'أقر بأنني قرأت الشروط والأحكام وفحص المركبة وأوافق على جميع بنود هذا العقد.'
-                    : 'I certify that I have read the rental terms and vehicle inspection above and agree to this contract.'}
-                </span>
-              </label>
+                  <label className="flex items-start gap-2.5 text-sm text-bm-navy cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={agreedTerms}
+                      onChange={(e) => setAgreedTerms(e.target.checked)}
+                      className="mt-1 w-4 h-4 accent-bm-teal shrink-0"
+                    />
+                    <span>
+                      {isAr
+                        ? 'أقر بأنني قرأت الشروط والأحكام وفحص المركبة وأوافق على جميع بنود هذا العقد.'
+                        : 'I certify that I have read the rental terms and vehicle inspection above and agree to this contract.'}
+                    </span>
+                  </label>
 
-              {error && (
-                <div className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-800">
-                  {error}
-                </div>
+                  {submitError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-sm text-red-800"
+                    >
+                      {submitError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-12 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white font-semibold text-sm inline-flex items-center justify-center gap-2 transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>
+                      {isAr ? 'اعتماد التوقيع وإرسال العقد' : 'Submit Signed Agreement'}
+                    </span>
+                  </button>
+                </form>
+              ) : (
+                agreement.hirerSignature && (
+                  <div className="pt-2 border-t border-bm-border/70 space-y-2">
+                    <div className="text-xs font-semibold text-bm-muted">
+                      {isAr ? 'التوقيع المسجل' : 'Submitted Signature'}
+                    </div>
+                    <div className="max-w-xs p-3 border border-bm-border rounded-xl bg-bm-canvas/60">
+                      <img
+                        src={agreement.hirerSignature}
+                        alt="Customer signature"
+                        referrerPolicy="no-referrer"
+                        className="h-20 mx-auto object-contain"
+                      />
+                    </div>
+                  </div>
+                )
               )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="w-full h-12 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white font-semibold text-sm transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                {submitting
-                  ? isAr
-                    ? 'جارٍ الإرسال...'
-                    : 'Submitting...'
-                  : isAr
-                    ? 'اعتماد التوقيع وإرسال العقد'
-                    : 'Sign & Submit Agreement'}
-              </button>
             </div>
-          </form>
+          </div>
         )}
       </main>
+
+      {/* Offscreen A4 capture for verified customer PDF download */}
+      {stage === 'verified' && agreement && (
+        <>
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'fixed',
+              left: '-12000px',
+              top: 0,
+              width: '794px',
+              pointerEvents: 'none',
+              opacity: 1,
+              zIndex: -1,
+            }}
+          >
+            <ContractDocument agreement={agreement} pageRefs={captureRefs} captureMode />
+          </div>
+          <div className="print-only-root hidden">
+            <ContractDocument agreement={agreement} captureMode />
+          </div>
+        </>
+      )}
     </div>
   );
 }
