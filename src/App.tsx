@@ -1647,9 +1647,10 @@ function MainAgreementApp({
                         </div>
                       </section>
 
-                      {/* Civil ID Upload (Front & Back only — private staff storage, excluded from PDF & customer link) */}
+                      {/* Customer-uploaded Civil ID (view/download only for authorized staff; upload UI lives strictly on the customer signing link) */}
                       <IdPhotoUploader
                         lang={lang}
+                        mode="staff_readonly"
                         value={agreement.docImages || []}
                         onChange={(next) => {
                           setHasUnsavedDraft(true);

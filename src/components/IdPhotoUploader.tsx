@@ -27,7 +27,7 @@ interface IdPhotoUploaderProps {
   onChange: (next: UploadedDocImage[]) => void;
   agreementNumber?: string;
   onShowToast?: (text: string, tone?: 'ok' | 'err') => void;
-  mode?: 'staff' | 'customer';
+  mode?: 'staff' | 'customer' | 'staff_readonly';
   alreadyUploadedSides?: Array<'id_front' | 'id_back'>;
 }
 
@@ -277,6 +277,7 @@ export function IdPhotoUploader({
   const copy = t(lang);
   const isAr = lang === 'ar';
   const isCustomer = mode === 'customer';
+  const isReadOnlyStaff = mode === 'staff_readonly';
 
   const cameraRefs = useRef<Record<CivilIdSlot, HTMLInputElement | null>>({
     id_front: null,
@@ -304,10 +305,18 @@ export function IdPhotoUploader({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [previewDoc]);
 
-  const slots: Array<{ key: CivilIdSlot; label: string; fileBase: string }> = [
+  const allSlots: Array<{ key: CivilIdSlot; label: string; fileBase: string }> = [
     { key: 'id_front', label: copy.idFront, fileBase: 'civil-id-front' },
     { key: 'id_back', label: copy.idBack, fileBase: 'civil-id-back' },
   ];
+
+  const slots = isReadOnlyStaff
+    ? allSlots.filter(({ key }) => value.some((d) => d.label === key))
+    : allSlots;
+
+  if (isReadOnlyStaff && slots.length === 0) {
+    return null;
+  }
 
   const hasPendingLocal = value.some(
     (item) => (item.label === 'id_front' || item.label === 'id_back') && item.dataUrl.startsWith('data:image/')
@@ -403,11 +412,17 @@ export function IdPhotoUploader({
       <div className="border-b border-bm-border/70 pb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <h2 id="civil-id-upload-heading" className="text-base font-bold text-bm-navy">
-            {copy.idPhotos}
+            {isReadOnlyStaff
+              ? isAr
+                ? 'البطاقة الشخصية للعميل'
+                : 'Customer Civil ID'
+              : copy.idPhotos}
           </h2>
-          <span className="text-[11px] font-medium text-bm-muted bg-slate-100 border border-bm-border/80 rounded-full px-2 py-0.5 shrink-0">
-            {copy.civilIdOptional}
-          </span>
+          {!isReadOnlyStaff && (
+            <span className="text-[11px] font-medium text-bm-muted bg-slate-100 border border-bm-border/80 rounded-full px-2 py-0.5 shrink-0">
+              {copy.civilIdOptional}
+            </span>
+          )}
         </div>
         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-bm-teal shrink-0">
           <Lock className="w-3 h-3 shrink-0" />
@@ -428,10 +443,14 @@ export function IdPhotoUploader({
           ? isAr
             ? 'اختياري — تُرسل صور البطاقة الشخصية بأمان مع توقيعك إلى موظفي شركة بن محمد فقط ولا تظهر في ملف PDF.'
             : 'Optional — sent securely with your signature to BM Car Rental staff only. Not included in the agreement PDF.'
-          : copy.idPhotosHelp}
+          : isReadOnlyStaff
+            ? isAr
+              ? 'تم رفعها من قِبل العميل مع التوقيع. محفوظة بخصوصية للموظفين المصرح لهم فقط ولا تظهر في ملف PDF.'
+              : 'Uploaded by the customer with their signature. Stored privately for authorized staff only and excluded from the PDF.'
+            : copy.idPhotosHelp}
       </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      <div className={`grid grid-cols-1 ${slots.length > 1 ? 'sm:grid-cols-2' : 'sm:max-w-sm'} gap-3.5`}>
         {slots.map(({ key, label }) => {
           const existing = value.find((d) => d.label === key);
           const isOnFileAlready = isCustomer && !existing && alreadyUploadedSides.includes(key);
@@ -448,39 +467,43 @@ export function IdPhotoUploader({
               className="rounded-xl border border-bm-border bg-white overflow-hidden flex flex-col min-w-0 shadow-xs"
             >
               {/* Hidden Camera input (environment rear camera on mobile) */}
-              <input
-                ref={(el) => {
-                  cameraRefs.current[key] = el;
-                }}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                capture="environment"
-                className="sr-only"
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  void handleFileChange(key, file);
-                  e.target.value = '';
-                }}
-              />
+              {!isReadOnlyStaff && (
+                <input
+                  ref={(el) => {
+                    cameraRefs.current[key] = el;
+                  }}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  capture="environment"
+                  className="sr-only"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    void handleFileChange(key, file);
+                    e.target.value = '';
+                  }}
+                />
+              )}
 
               {/* Hidden Gallery / File Picker input (no capture attribute so gallery opens reliably) */}
-              <input
-                ref={(el) => {
-                  galleryRefs.current[key] = el;
-                }}
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="sr-only"
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  void handleFileChange(key, file);
-                  e.target.value = '';
-                }}
-              />
+              {!isReadOnlyStaff && (
+                <input
+                  ref={(el) => {
+                    galleryRefs.current[key] = el;
+                  }}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    void handleFileChange(key, file);
+                    e.target.value = '';
+                  }}
+                />
+              )}
 
               {/* Card header */}
               <div className="px-3.5 py-2.5 bg-slate-50/90 border-b border-bm-border/70 flex items-center justify-between gap-2 min-w-0">
@@ -559,28 +582,12 @@ export function IdPhotoUploader({
                     </button>
 
                     {/* Primary Replace / Download / Remove actions */}
-                    <div className="grid grid-cols-3 gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setReplaceOpenSlot((prev) => (prev === key ? null : key))
-                        }
-                        aria-expanded={isReplaceOpen}
-                        className={`min-h-[40px] px-2 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0 ${
-                          isReplaceOpen
-                            ? 'bg-bm-teal text-white border-bm-teal'
-                            : 'bg-white text-bm-navy border-bm-border hover:bg-slate-50'
-                        }`}
-                      >
-                        <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{copy.civilIdReplace}</span>
-                      </button>
-
+                    {isReadOnlyStaff ? (
                       <button
                         type="button"
                         disabled={isDownloading}
                         onClick={() => void handleDownload(key, existing)}
-                        className="min-h-[40px] px-2 rounded-lg border border-bm-border bg-white text-bm-navy hover:bg-slate-50 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-60 cursor-pointer min-w-0"
+                        className="w-full min-h-[40px] px-3 rounded-lg border border-bm-border bg-white text-bm-navy hover:bg-slate-50 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 cursor-pointer"
                       >
                         {isDownloading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -591,19 +598,53 @@ export function IdPhotoUploader({
                           {isDownloading ? copy.civilIdDownloading : copy.civilIdDownload}
                         </span>
                       </button>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplaceOpenSlot((prev) => (prev === key ? null : key))
+                          }
+                          aria-expanded={isReplaceOpen}
+                          className={`min-h-[40px] px-2 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0 ${
+                            isReplaceOpen
+                              ? 'bg-bm-teal text-white border-bm-teal'
+                              : 'bg-white text-bm-navy border-bm-border hover:bg-slate-50'
+                          }`}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{copy.civilIdReplace}</span>
+                        </button>
 
-                      <button
-                        type="button"
-                        onClick={() => handleRemove(key)}
-                        className="min-h-[40px] px-2 rounded-lg border border-red-200 bg-red-50/70 text-red-700 hover:bg-red-100/80 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">{copy.civilIdRemove}</span>
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          disabled={isDownloading}
+                          onClick={() => void handleDownload(key, existing)}
+                          className="min-h-[40px] px-2 rounded-lg border border-bm-border bg-white text-bm-navy hover:bg-slate-50 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors disabled:opacity-60 cursor-pointer min-w-0"
+                        >
+                          {isDownloading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 shrink-0" />
+                          )}
+                          <span className="truncate">
+                            {isDownloading ? copy.civilIdDownloading : copy.civilIdDownload}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRemove(key)}
+                          className="min-h-[40px] px-2 rounded-lg border border-red-200 bg-red-50/70 text-red-700 hover:bg-red-100/80 text-xs font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer min-w-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">{copy.civilIdRemove}</span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* Inline Camera / Gallery chooser when Replace is clicked */}
-                    {isReplaceOpen && (
+                    {!isReadOnlyStaff && isReplaceOpen && (
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         <button
                           type="button"
