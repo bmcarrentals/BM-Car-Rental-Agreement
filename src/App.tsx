@@ -16,6 +16,8 @@ import {
   LogOut,
   Maximize2,
   MessageCircle,
+  Minus,
+  Plus,
   Printer,
   RefreshCw,
   RotateCcw,
@@ -387,6 +389,7 @@ function MainAgreementApp({
   const [serverError, setServerError] = useState('');
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [durationDraft, setDurationDraft] = useState<string | null>(null);
   const [creatingLink, setCreatingLink] = useState(false);
   const [revokingLink, setRevokingLink] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -504,8 +507,87 @@ function MainAgreementApp({
     });
   };
 
+  const getUnitDays = (plan: RatePlan): number =>
+    plan === 'weekly' ? 7 : plan === 'monthly' ? 30 : 1;
+
+  const getMaxUnits = (plan: RatePlan): number =>
+    plan === 'weekly' ? 52 : plan === 'monthly' ? 24 : 365;
+
+  const bookingUnitDays = getUnitDays(agreement.ratePlan);
+  const bookingUnitCount = Math.max(
+    1,
+    Math.ceil(Math.max(1, agreement.totalDays || bookingUnitDays) / bookingUnitDays)
+  );
+
+  const handleRatePlanChange = (plan: RatePlan) => {
+    setDurationDraft(null);
+    setHasUnsavedDraft(true);
+    setAgreement((prev) => {
+      const unitDays = getUnitDays(plan);
+      const nextCount = Math.max(1, Math.ceil(Math.max(1, prev.totalDays || 1) / unitDays));
+      const nextTotalDays = nextCount * unitDays;
+      const toDate = prev.fromDate ? addDaysIso(prev.fromDate, nextTotalDays) : prev.toDate;
+      return {
+        ...prev,
+        ratePlan: plan,
+        totalDays: nextTotalDays,
+        toDate,
+        dateOfReturn: toDate,
+      };
+    });
+  };
+
+  const applyBookingDuration = (rawCount: number, plan: RatePlan = agreement.ratePlan) => {
+    const safeCount = Math.min(getMaxUnits(plan), Math.max(1, Math.floor(rawCount)));
+    const nextTotalDays = safeCount * getUnitDays(plan);
+    setHasUnsavedDraft(true);
+    setAgreement((prev) => {
+      const toDate = prev.fromDate ? addDaysIso(prev.fromDate, nextTotalDays) : prev.toDate;
+      return {
+        ...prev,
+        totalDays: nextTotalDays,
+        toDate,
+        dateOfReturn: toDate,
+      };
+    });
+  };
+
+  const handleDurationInputChange = (raw: string) => {
+    const cleaned = raw.replace(/\D/g, '');
+    setDurationDraft(cleaned);
+    if (!cleaned) return;
+    const parsed = parseInt(cleaned, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      applyBookingDuration(parsed);
+    }
+  };
+
+  const handleDurationStep = (delta: number) => {
+    setDurationDraft(null);
+    applyBookingDuration(bookingUnitCount + delta);
+  };
+
+  const handleFromDateChange = (fromDate: string) => {
+    setDurationDraft(null);
+    setHasUnsavedDraft(true);
+    setAgreement((prev) => {
+      const days = Math.max(1, prev.totalDays || 1);
+      const toDate = fromDate ? addDaysIso(fromDate, days) : prev.toDate;
+      return {
+        ...prev,
+        fromDate,
+        toDate,
+        dateOut: fromDate,
+        dateOfReturn: toDate,
+        totalDays: days,
+      };
+    });
+  };
+
   const handleDatesChange = (fromDate: string, toDate: string) => {
+    setDurationDraft(null);
     const days = calcDaysBetween(fromDate, toDate);
+    setHasUnsavedDraft(true);
     setAgreement((prev) => ({
       ...prev,
       fromDate,
@@ -517,9 +599,11 @@ function MainAgreementApp({
   };
 
   const handleDaysChange = (rawDays: string) => {
-    const parsed = Math.max(1, parseInt(rawDays, 10) || 1);
+    setDurationDraft(null);
+    const parsed = Math.min(365, Math.max(1, parseInt(rawDays, 10) || 1));
+    setHasUnsavedDraft(true);
     setAgreement((prev) => {
-      const toDate = addDaysIso(prev.fromDate, parsed);
+      const toDate = prev.fromDate ? addDaysIso(prev.fromDate, parsed) : prev.toDate;
       return {
         ...prev,
         totalDays: parsed,
@@ -1858,7 +1942,7 @@ function MainAgreementApp({
                               <button
                                 key={plan}
                                 type="button"
-                                onClick={() => update('ratePlan', plan)}
+                                onClick={() => handleRatePlanChange(plan)}
                                 className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                                   agreement.ratePlan === plan
                                     ? 'bg-white text-bm-navy shadow-sm'
@@ -1920,13 +2004,139 @@ function MainAgreementApp({
                           {isAr ? 'مدة التأجير' : 'Rent Period'}
                         </h2>
 
+                        {/* Quick Booking Duration (Days / Weeks / Months) */}
+                        <div className="rounded-xl bg-bm-teal-tint/60 border border-bm-teal-border p-3.5 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label
+                              htmlFor="booking-duration-input"
+                              className="text-xs font-bold text-bm-navy"
+                            >
+                              {agreement.ratePlan === 'weekly'
+                                ? isAr
+                                  ? 'كم أسبوعاً؟ (عدد أسابيع الحجز)'
+                                  : 'Weeks of Booking'
+                                : agreement.ratePlan === 'monthly'
+                                  ? isAr
+                                    ? 'كم شهراً؟ (عدد أشهر الحجز)'
+                                    : 'Months of Booking'
+                                  : isAr
+                                    ? 'كم يوماً؟ (عدد أيام الحجز)'
+                                    : 'Days of Booking'}
+                            </label>
+                            <div className="inline-flex p-0.5 rounded-lg bg-white border border-bm-teal-border/80">
+                              {(['daily', 'weekly', 'monthly'] as RatePlan[]).map((plan) => (
+                                <button
+                                  key={plan}
+                                  type="button"
+                                  onClick={() => handleRatePlanChange(plan)}
+                                  className={`px-2 py-0.5 text-[11px] font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                                    agreement.ratePlan === plan
+                                      ? 'bg-bm-teal text-white'
+                                      : 'text-bm-muted hover:text-bm-navy'
+                                  }`}
+                                >
+                                  {plan === 'weekly'
+                                    ? isAr
+                                      ? 'أسابيع'
+                                      : 'Weeks'
+                                    : plan === 'monthly'
+                                      ? isAr
+                                        ? 'أشهر'
+                                        : 'Months'
+                                      : isAr
+                                        ? 'أيام'
+                                        : 'Days'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="inline-flex items-center rounded-xl border border-bm-teal-border bg-white overflow-hidden" dir="ltr">
+                              <button
+                                type="button"
+                                onClick={() => handleDurationStep(-1)}
+                                disabled={bookingUnitCount <= 1}
+                                aria-label={isAr ? 'إنقاص' : 'Decrease'}
+                                className="w-10 h-11 flex items-center justify-center text-bm-navy hover:bg-bm-field disabled:opacity-35 cursor-pointer transition-colors"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                              <input
+                                id="booking-duration-input"
+                                type="text"
+                                inputMode="numeric"
+                                pattern="[0-9]*"
+                                value={durationDraft !== null ? durationDraft : String(bookingUnitCount)}
+                                onChange={(e) => handleDurationInputChange(e.target.value)}
+                                onBlur={() => setDurationDraft(null)}
+                                aria-label={
+                                  agreement.ratePlan === 'weekly'
+                                    ? 'Weeks of booking'
+                                    : agreement.ratePlan === 'monthly'
+                                      ? 'Months of booking'
+                                      : 'Days of booking'
+                                }
+                                className="w-16 h-11 text-center text-base font-mono font-bold text-bm-navy border-x border-bm-border focus:outline-none focus:bg-bm-teal-tint/30 tabular-nums"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleDurationStep(1)}
+                                disabled={bookingUnitCount >= getMaxUnits(agreement.ratePlan)}
+                                aria-label={isAr ? 'زيادة' : 'Increase'}
+                                className="w-10 h-11 flex items-center justify-center text-bm-navy hover:bg-bm-field disabled:opacity-35 cursor-pointer transition-colors"
+                              >
+                                <Plus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-sm font-semibold text-bm-navy">
+                                {agreement.ratePlan === 'weekly'
+                                  ? isAr
+                                    ? bookingUnitCount === 1
+                                      ? 'أسبوع'
+                                      : 'أسابيع'
+                                    : bookingUnitCount === 1
+                                      ? 'Week'
+                                      : 'Weeks'
+                                  : agreement.ratePlan === 'monthly'
+                                    ? isAr
+                                      ? bookingUnitCount === 1
+                                        ? 'شهر'
+                                        : 'أشهر'
+                                      : bookingUnitCount === 1
+                                        ? 'Month'
+                                        : 'Months'
+                                    : isAr
+                                      ? bookingUnitCount === 1
+                                        ? 'يوم'
+                                        : 'أيام'
+                                      : bookingUnitCount === 1
+                                        ? 'Day'
+                                        : 'Days'}
+                                {agreement.ratePlan !== 'daily' && (
+                                  <span className="ms-1.5 text-xs font-mono font-semibold text-bm-teal tabular-nums">
+                                    ({agreement.totalDays} {isAr ? 'يوم' : agreement.totalDays === 1 ? 'day' : 'days'})
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[11px] text-bm-muted leading-snug">
+                                {isAr
+                                  ? 'تُعدَّل تواريخ البداية والنهاية تلقائياً'
+                                  : 'Reservation dates adjust automatically'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <InputLabel>{isAr ? 'من' : 'From'}</InputLabel>
                             <input
                               type="date"
                               value={agreement.fromDate}
-                              onChange={(e) => handleDatesChange(e.target.value, agreement.toDate)}
+                              onChange={(e) => handleFromDateChange(e.target.value)}
                               className={monoInputCls}
                             />
                           </div>
