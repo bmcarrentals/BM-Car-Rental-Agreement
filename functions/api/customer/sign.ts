@@ -1,5 +1,8 @@
 import { jsonResponse } from '../../_lib/auth';
 import {
+  cleanupAssetIds,
+  cleanupAssetRows,
+  saveCustomerCivilIdImagesToKV,
   saveRemoteSignatureToKV,
   toCustomerVerifiedAgreement,
 } from '../../_lib/agreements';
@@ -60,12 +63,6 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       );
     }
 
-    const storedSig = await saveRemoteSignatureToKV(context.env, agreementRow.id, hirerSignature);
-    if ('error' in storedSig) {
-      return jsonResponse({ error: storedSig.error }, storedSig.status || 400);
-    }
-
-    const now = new Date().toISOString();
     let existingData: Record<string, unknown> = {};
     try {
       existingData = JSON.parse(agreementRow.data_json) as Record<string, unknown>;
@@ -73,9 +70,42 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       existingData = {};
     }
 
-    // Customers may ONLY add their signature, acceptance name, and left-doc choice.
+    // Optional Civil ID front/back uploads submitted together with the customer signature
+    let savedDocs: {
+      docImages: Array<Record<string, unknown>>;
+      uploadedSides: Array<'id_front' | 'id_back'>;
+      createdAssetIds: string[];
+      replacedAssets: Array<{ id: string; kv_key: string }>;
+    } | null = null;
+    if (Array.isArray(body.docImages) && body.docImages.length > 0) {
+      const docResult = await saveCustomerCivilIdImagesToKV(
+        context.env,
+        agreementRow.id,
+        existingData.docImages,
+        body.docImages
+      );
+      if ('error' in docResult) {
+        return jsonResponse({ error: docResult.error }, docResult.status || 400);
+      }
+      savedDocs = docResult;
+    }
+
+    const storedSig = await saveRemoteSignatureToKV(context.env, agreementRow.id, hirerSignature);
+    if ('error' in storedSig) {
+      if (savedDocs) {
+        await cleanupAssetIds(context.env, savedDocs.createdAssetIds);
+      }
+      return jsonResponse({ error: storedSig.error }, storedSig.status || 400);
+    }
+
+    const now = new Date().toISOString();
+
+    // Customers may ONLY add their signature, acceptance name, optional Civil ID front/back, and left-doc choice.
     // Rates, vehicle, dates, charges, company info, and terms remain untouched!
     existingData.hirerSignature = storedSig.url;
+    if (savedDocs) {
+      existingData.docImages = savedDocs.docImages;
+    }
     if (hirerName) existingData.hirerName = hirerName;
     if (leftDocumentOption) existingData.leftDocumentOption = leftDocumentOption;
     existingData.status = 'signed';
@@ -92,6 +122,10 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       .run();
 
     if (!linkUpdate.meta?.changes) {
+      if (savedDocs) {
+        await cleanupAssetIds(context.env, savedDocs.createdAssetIds);
+      }
+      await cleanupAssetIds(context.env, [storedSig.assetId]);
       return jsonResponse({ error: 'This agreement has already been signed.' }, 409);
     }
 
@@ -102,6 +136,11 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
     )
       .bind(JSON.stringify(existingData), now, now, now, agreementRow.id)
       .run();
+
+    // Clean up replaced Civil ID slot assets only after D1 commit succeeds
+    if (savedDocs && savedDocs.replacedAssets.length > 0) {
+      await cleanupAssetRows(context.env, savedDocs.replacedAssets);
+    }
 
     await context.env.DB.prepare(
       `INSERT INTO agreement_signatures (id, agreement_id, access_link_id, revision_no, signer_role, signer_name, asset_id, signed_at, ip_hint, user_agent)
@@ -124,7 +163,11 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       eventType: 'signature_submitted',
       actorType: 'customer',
       agreementId: agreementRow.id,
-      details: { agreementNumber: agreementRow.agreement_number, revisionNo: linkRow.revision_no },
+      details: {
+        agreementNumber: agreementRow.agreement_number,
+        revisionNo: linkRow.revision_no,
+        uploadedIdSides: savedDocs ? savedDocs.uploadedSides.join(',') : '',
+      },
     });
 
     const [updatedAgreement, updatedLink] = await Promise.all([

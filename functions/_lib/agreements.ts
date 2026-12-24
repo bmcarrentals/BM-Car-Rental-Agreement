@@ -443,6 +443,19 @@ function rewriteAssetUrlForCustomer(url: unknown): string {
   return getCustomerAssetProxyUrl(decodeURIComponent(match[1]));
 }
 
+function extractUploadedIdSides(docImages: unknown): Array<'id_front' | 'id_back'> {
+  if (!Array.isArray(docImages)) return [];
+  const sides = new Set<'id_front' | 'id_back'>();
+  for (const item of docImages) {
+    if (!item || typeof item !== 'object') continue;
+    const label = String((item as Record<string, unknown>).label || '').trim();
+    if (label === 'id_front' || label === 'id_back') {
+      sides.add(label);
+    }
+  }
+  return Array.from(sides);
+}
+
 /**
  * Customer-scoped read-only contract representation returned ONLY after
  * successful 4-digit access code verification and customer session creation.
@@ -458,8 +471,9 @@ export function toCustomerVerifiedAgreement(
     hirerSignature: rewriteAssetUrlForCustomer(full.hirerSignature),
     inChargeHandoverSignature: rewriteAssetUrlForCustomer(full.inChargeHandoverSignature),
     inChargeReceiptSignature: rewriteAssetUrlForCustomer(full.inChargeReceiptSignature),
-    // Never expose uploaded staff ID images back through customer endpoints
+    // Never expose uploaded ID image URLs or bytes back through customer endpoints
     docImages: [],
+    uploadedIdSides: extractUploadedIdSides(full.docImages),
     signToken: '',
     accessStatus: computeEffectiveLinkStatus(link),
     revisionNo: link.revision_no,
@@ -496,4 +510,155 @@ export async function saveRemoteSignatureToKV(
     await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
   }
   return stored;
+}
+
+/**
+ * Validates and privately stores optional Civil ID front/back photos submitted by a verified
+ * customer during remote signing. Merges by slot so existing staff-uploaded photos on the
+ * other side are preserved, and cleans up replaced slot assets only after committing.
+ */
+export async function saveCustomerCivilIdImagesToKV(
+  env: Env,
+  agreementId: string,
+  existingDocImages: unknown,
+  incomingDocImages: unknown
+): Promise<
+  | {
+      docImages: Array<Record<string, unknown>>;
+      uploadedSides: Array<'id_front' | 'id_back'>;
+      createdAssetIds: string[];
+      replacedAssets: Array<{ id: string; kv_key: string }>;
+    }
+  | StorageError
+> {
+  const ALLOWED_SLOTS = new Set(['id_front', 'id_back']);
+  const bySlot = new Map<string, Record<string, unknown>>();
+  if (Array.isArray(existingDocImages)) {
+    for (const rawDoc of existingDocImages) {
+      if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) continue;
+      const doc = rawDoc as Record<string, unknown>;
+      const label = typeof doc.label === 'string' ? doc.label.trim() : '';
+      if (!ALLOWED_SLOTS.has(label)) continue;
+      bySlot.set(label, { ...doc, label });
+    }
+  }
+
+  if (!Array.isArray(incomingDocImages) || incomingDocImages.length === 0) {
+    const merged = Array.from(bySlot.values());
+    return {
+      docImages: merged,
+      uploadedSides: [],
+      createdAssetIds: [],
+      replacedAssets: [],
+    };
+  }
+
+  if (incomingDocImages.length > 2) {
+    return {
+      error: 'Only Civil ID front and back image uploads are allowed.',
+      status: 400,
+    };
+  }
+
+  const createdAssetIds: string[] = [];
+  const uploadedSides: Array<'id_front' | 'id_back'> = [];
+  const replacedSlotLabels = new Set<string>();
+  const dedupedIncoming = new Map<string, Record<string, unknown>>();
+
+  for (const rawDoc of incomingDocImages) {
+    if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) {
+      return { error: 'Invalid Civil ID upload payload.', status: 400 };
+    }
+    const doc = rawDoc as Record<string, unknown>;
+    const label = typeof doc.label === 'string' ? doc.label.trim() : '';
+    const dataUrl = typeof doc.dataUrl === 'string' ? doc.dataUrl : '';
+    if (!ALLOWED_SLOTS.has(label)) {
+      return { error: 'Only Civil ID front and back image uploads are allowed.', status: 400 };
+    }
+    if (!dataUrl.startsWith('data:image/')) {
+      return { error: 'Only JPG, PNG, or WebP Civil ID images are allowed.', status: 400 };
+    }
+    dedupedIncoming.set(label, doc);
+  }
+
+  const replacedAssets: Array<{ id: string; kv_key: string }> = [];
+
+  for (const [label, doc] of dedupedIncoming.entries()) {
+    const dataUrl = String(doc.dataUrl || '');
+    const fallbackName = label === 'id_back' ? 'civil-id-back.jpg' : 'civil-id-front.jpg';
+    const name = typeof doc.name === 'string' && doc.name.trim() ? doc.name : fallbackName;
+    const stored = await storeDataUrlInKV(
+      env,
+      agreementId,
+      'doc_image',
+      dataUrl,
+      label,
+      name,
+      false
+    );
+    if ('error' in stored) {
+      // Clean up any assets created earlier in this request before returning the error
+      for (const id of createdAssetIds) {
+        const created = await env.DB.prepare('SELECT kv_key FROM agreement_assets WHERE id = ? LIMIT 1')
+          .bind(id)
+          .first<{ kv_key: string }>();
+        await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(id).run();
+        if (created?.kv_key) await env.BM_KV?.delete(created.kv_key).catch(() => undefined);
+      }
+      return stored;
+    }
+
+    const previousDoc = bySlot.get(label);
+    if (previousDoc && typeof previousDoc.id === 'string' && previousDoc.id !== stored.assetId) {
+      const prevRow = await env.DB.prepare(
+        `SELECT id, kv_key FROM agreement_assets WHERE id = ? AND agreement_id = ? AND kind = 'doc_image' LIMIT 1`
+      )
+        .bind(previousDoc.id, agreementId)
+        .first<{ id: string; kv_key: string }>();
+      if (prevRow) replacedAssets.push(prevRow);
+    }
+
+    createdAssetIds.push(stored.assetId);
+    uploadedSides.push(label as 'id_front' | 'id_back');
+    replacedSlotLabels.add(label);
+
+    bySlot.set(label, {
+      id: stored.assetId,
+      label,
+      dataUrl: stored.url,
+      name: sanitizeFilename(name, fallbackName),
+      addedAt: new Date().toISOString(),
+      sizeBytes: stored.sizeBytes,
+      contentType: stored.contentType,
+    });
+  }
+
+  return {
+    docImages: Array.from(bySlot.values()),
+    uploadedSides,
+    createdAssetIds,
+    replacedAssets,
+  };
+}
+
+export async function cleanupAssetRows(
+  env: Env,
+  rows: Array<{ id: string; kv_key: string }>
+): Promise<void> {
+  for (const row of rows) {
+    await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run().catch(() => undefined);
+    await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
+  }
+}
+
+export async function cleanupAssetIds(env: Env, assetIds: string[]): Promise<void> {
+  for (const id of assetIds) {
+    const row = await env.DB.prepare('SELECT id, kv_key FROM agreement_assets WHERE id = ? LIMIT 1')
+      .bind(id)
+      .first<{ id: string; kv_key: string }>();
+    if (row) {
+      await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run().catch(() => undefined);
+      await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
+    }
+  }
 }

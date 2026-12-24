@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { BmLogo } from './BmLogo';
 import { ContractDocument } from './ContractDocument';
+import { IdPhotoUploader } from './IdPhotoUploader';
 import { PdfPreviewModal } from './PdfPreviewModal';
 import { ProtectedImage } from './ProtectedImage';
 import { ScaledContractPreview } from './ScaledContractPreview';
@@ -28,6 +29,7 @@ import {
   type Language,
   type LeftDocOption,
   type RentalAgreement,
+  type UploadedDocImage,
 } from '../types/agreement';
 import {
   ApiError,
@@ -66,6 +68,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
   const [canSign, setCanSign] = useState(false);
   const [hirerName, setHirerName] = useState('');
   const [signature, setSignature] = useState('');
+  const [docImages, setDocImages] = useState<UploadedDocImage[]>([]);
   const [leftDoc, setLeftDoc] = useState<LeftDocOption>('none');
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
@@ -239,10 +242,12 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
         hirerName: hirerName.trim(),
         leftDocumentOption: leftDoc,
         agreedTerms: true,
+        ...(docImages.length > 0 ? { docImages } : {}),
       });
       if (updated.hirerSignature) {
         clearProtectedImageCache(updated.hirerSignature);
       }
+      setDocImages([]);
       setAgreement(updated);
       setCanSign(false);
       setPdfError('');
@@ -296,6 +301,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
     setAgreement(null);
     setCanSign(false);
     setSignature('');
+    setDocImages([]);
     setStage('code_gate');
   };
 
@@ -668,14 +674,27 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                     />
                   </div>
 
-                  <SignaturePad
-                    label={isAr ? 'توقيع المستأجر' : 'Customer Signature'}
-                    value={signature}
-                    onChange={setSignature}
-                    placeholder={isAr ? 'وقّع هنا بإصبعك' : 'Sign here with your finger or mouse'}
-                    clearLabel={isAr ? 'مسح' : 'Clear'}
-                    required
-                  />
+                  <div className="pt-2 border-t border-bm-border/60">
+                    <IdPhotoUploader
+                      lang={lang}
+                      mode="customer"
+                      value={docImages}
+                      onChange={setDocImages}
+                      agreementNumber={agreement.agreementNumber}
+                      alreadyUploadedSides={agreement.uploadedIdSides}
+                    />
+                  </div>
+
+                  <div className="pt-2 border-t border-bm-border/60">
+                    <SignaturePad
+                      label={isAr ? 'توقيع المستأجر' : 'Customer Signature'}
+                      value={signature}
+                      onChange={setSignature}
+                      placeholder={isAr ? 'وقّع هنا بإصبعك' : 'Sign here with your finger or mouse'}
+                      clearLabel={isAr ? 'مسح' : 'Clear'}
+                      required
+                    />
+                  </div>
 
                   <label className="flex items-start gap-2.5 text-sm text-bm-navy cursor-pointer">
                     <input
@@ -712,22 +731,52 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                   </button>
                 </form>
               ) : (
-                agreement.hirerSignature && (
-                  <div className="pt-2 border-t border-bm-border/70 space-y-2">
-                    <div className="text-xs font-semibold text-bm-muted">
-                      {isAr ? 'التوقيع المسجل' : 'Submitted Signature'}
+                <div className="pt-2 border-t border-bm-border/70 space-y-4">
+                  {agreement.hirerSignature && (
+                    <div className="space-y-2">
+                      <div className="text-xs font-semibold text-bm-muted">
+                        {isAr ? 'التوقيع المسجل' : 'Submitted Signature'}
+                      </div>
+                      <div className="max-w-xs h-24 p-3 border border-bm-border rounded-xl bg-bm-canvas/60 flex items-center justify-center">
+                        <ProtectedImage
+                          src={agreement.hirerSignature}
+                          alt={isAr ? 'توقيع المستأجر' : 'Customer signature'}
+                          dataSigKind="hirer_signature"
+                          className="max-h-full max-w-full object-contain"
+                          retryLabel={isAr ? 'إعادة المحاولة' : 'Retry'}
+                        />
+                      </div>
                     </div>
-                    <div className="max-w-xs h-24 p-3 border border-bm-border rounded-xl bg-bm-canvas/60 flex items-center justify-center">
-                      <ProtectedImage
-                        src={agreement.hirerSignature}
-                        alt={isAr ? 'توقيع المستأجر' : 'Customer signature'}
-                        dataSigKind="hirer_signature"
-                        className="max-h-full max-w-full object-contain"
-                        retryLabel={isAr ? 'إعادة المحاولة' : 'Retry'}
-                      />
+                  )}
+
+                  {Array.isArray(agreement.uploadedIdSides) && agreement.uploadedIdSides.length > 0 && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3.5 space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isAr ? 'تم استلام صور البطاقة الشخصية' : 'Civil ID Received'}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {agreement.uploadedIdSides.includes('id_front') && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-200 rounded-lg px-2.5 py-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? 'الوجه الأمامي' : 'Civil ID – Front'}</span>
+                          </span>
+                        )}
+                        {agreement.uploadedIdSides.includes('id_back') && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 bg-white border border-emerald-200 rounded-lg px-2.5 py-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isAr ? 'الوجه الخلفي' : 'Civil ID – Back'}</span>
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-emerald-800/90 leading-snug">
+                        {isAr
+                          ? 'تم حفظ الصور بخصوصية لدى موظفي شركة بن محمد فقط ولا تظهر في ملف PDF.'
+                          : 'Stored privately for BM Car Rental staff only and excluded from the agreement PDF.'}
+                      </p>
                     </div>
-                  </div>
-                )
+                  )}
+                </div>
               )}
             </div>
           </div>

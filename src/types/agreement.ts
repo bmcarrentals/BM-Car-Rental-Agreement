@@ -90,6 +90,7 @@ export interface RentalAgreement {
 
   // Uploaded identity photos
   docImages: UploadedDocImage[];
+  uploadedIdSides?: Array<'id_front' | 'id_back'>;
 
   // Step 2: Vehicle & Rental
   typeOfVehicle: string;

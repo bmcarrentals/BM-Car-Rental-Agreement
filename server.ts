@@ -855,12 +855,22 @@ function toCustomerAgreement(store: LocalStore, a: StoredAgreement, link: Custom
     const m = u.match(/\/api\/agreements\/[^/]+\/assets\/([^/?#]+)$/);
     return m ? `/api/customer/assets/${encodeURIComponent(decodeURIComponent(m[1]))}` : '';
   };
+  const uploadedIdSides = Array.isArray(full.docImages)
+    ? Array.from(
+        new Set(
+          full.docImages
+            .map((d) => (d && typeof d === 'object' ? String((d as Record<string, unknown>).label || '').trim() : ''))
+            .filter((l): l is 'id_front' | 'id_back' => l === 'id_front' || l === 'id_back')
+        )
+      )
+    : [];
   return {
     ...full,
     hirerSignature: rewrite(full.hirerSignature),
     inChargeHandoverSignature: rewrite(full.inChargeHandoverSignature),
     inChargeReceiptSignature: rewrite(full.inChargeReceiptSignature),
     docImages: [],
+    uploadedIdSides,
     signToken: '',
   };
 }
@@ -1677,11 +1687,80 @@ async function startServer() {
       res.status(409).json({ error: 'This agreement has already been signed. Contact BM Car Rental if a revision is required.' });
       return;
     }
-    const { hirerSignature, hirerName, leftDocumentOption, agreedTerms } = req.body || {};
+    const { hirerSignature, hirerName, leftDocumentOption, agreedTerms, docImages } = req.body || {};
     if (typeof hirerSignature !== 'string' || !hirerSignature.startsWith('data:image/')) { res.status(400).json({ error: 'Valid signature image is required.' }); return; }
     if (!agreedTerms) { res.status(400).json({ error: 'Please confirm you accept the rental terms.' }); return; }
     const agr = store.agreements.find((a) => a.id === cs.sess.agreementId);
     if (!agr) { res.status(404).json({ error: 'Agreement not found.' }); return; }
+
+    // Validate and store optional customer-uploaded Civil ID front/back photos
+    const uploadedSides: string[] = [];
+    if (Array.isArray(docImages) && docImages.length > 0) {
+      if (docImages.length > 2) {
+        res.status(400).json({ error: 'Only Civil ID front and back image uploads are allowed.' });
+        return;
+      }
+      const allowedSlots = new Set(['id_front', 'id_back']);
+      const deduped = new Map<string, Record<string, unknown>>();
+      for (const rawDoc of docImages) {
+        if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) {
+          res.status(400).json({ error: 'Invalid Civil ID upload payload.' });
+          return;
+        }
+        const doc = rawDoc as Record<string, unknown>;
+        const label = typeof doc.label === 'string' ? doc.label.trim() : '';
+        const dataUrl = typeof doc.dataUrl === 'string' ? doc.dataUrl : '';
+        if (!allowedSlots.has(label)) {
+          res.status(400).json({ error: 'Only Civil ID front and back image uploads are allowed.' });
+          return;
+        }
+        if (!dataUrl.startsWith('data:image/')) {
+          res.status(400).json({ error: 'Only JPG, PNG, or WebP Civil ID images are allowed.' });
+          return;
+        }
+        deduped.set(label, doc);
+      }
+
+      const bySlot = new Map<string, Record<string, unknown>>();
+      if (Array.isArray(agr.data.docImages)) {
+        for (const rawExisting of agr.data.docImages) {
+          if (!rawExisting || typeof rawExisting !== 'object' || Array.isArray(rawExisting)) continue;
+          const ex = rawExisting as Record<string, unknown>;
+          const label = typeof ex.label === 'string' ? ex.label.trim() : '';
+          if (allowedSlots.has(label)) bySlot.set(label, { ...ex, label });
+        }
+      }
+
+      for (const [label, doc] of deduped.entries()) {
+        const fallbackName = label === 'id_back' ? 'civil-id-back.jpg' : 'civil-id-front.jpg';
+        const name = typeof doc.name === 'string' && doc.name.trim() ? doc.name : fallbackName;
+        const savedDoc = storeDataUrlAsset(store, agr.id, 'doc_image', String(doc.dataUrl || ''), label, name, false);
+        if ('error' in savedDoc) {
+          res.status(400).json({ error: savedDoc.error });
+          return;
+        }
+        const prev = bySlot.get(label);
+        if (prev && typeof prev.id === 'string' && prev.id !== savedDoc.assetId) {
+          const oldAsset = store.assets.find((a) => a.id === prev.id && a.agreementId === agr.id && a.kind === 'doc_image');
+          if (oldAsset) {
+            removeAssetFile(oldAsset.relPath);
+            store.assets = store.assets.filter((a) => a.id !== oldAsset.id);
+          }
+        }
+        uploadedSides.push(label);
+        bySlot.set(label, {
+          id: savedDoc.assetId,
+          label,
+          dataUrl: savedDoc.url,
+          name: sanitizeFilename(name, fallbackName),
+          addedAt: new Date().toISOString(),
+          sizeBytes: savedDoc.sizeBytes,
+          contentType: savedDoc.contentType,
+        });
+      }
+      agr.data.docImages = Array.from(bySlot.values());
+    }
+
     deleteSignatureKind(store, agr.id, 'hirer_signature');
     const saved = storeDataUrlAsset(store, agr.id, 'hirer_signature', hirerSignature, 'hirer_signature', 'hirer_signature.png');
     if ('error' in saved) { res.status(400).json({ error: saved.error }); return; }
@@ -1691,7 +1770,7 @@ async function startServer() {
     if (['id_card', 'passport', 'none'].includes(String(leftDocumentOption || ''))) agr.data.leftDocumentOption = leftDocumentOption;
     agr.status = 'signed'; agr.data.status = 'signed'; agr.signedAt = now; agr.data.signedAt = now; agr.updatedAt = now;
     cs.link.status = 'signed'; cs.link.signedAt = now; cs.link.updatedAt = now;
-    logAudit(store, req, { eventType: 'signature_submitted', actorType: 'customer', agreementId: agr.id, details: { agreementNumber: agr.agreementNumber, revisionNo: cs.link.revisionNo } });
+    logAudit(store, req, { eventType: 'signature_submitted', actorType: 'customer', agreementId: agr.id, details: { agreementNumber: agr.agreementNumber, revisionNo: cs.link.revisionNo, uploadedIdSides: uploadedSides.join(',') } });
     writeStore(store);
     res.json({ ok: true, agreement: toCustomerAgreement(store, agr, cs.link) });
   });

@@ -1,4 +1,4 @@
-import type { FleetVehicle, RentalAgreement, VehicleClass } from '../types/agreement';
+import type { FleetVehicle, RentalAgreement, UploadedDocImage, VehicleClass } from '../types/agreement';
 import { clearProtectedImageCache } from './protectedImage';
 
 const LOCAL_DRAFT_KEY = 'bm_car_rental_draft_v1';
@@ -42,12 +42,18 @@ export class ApiError extends Error {
   status: number;
   remainingAttempts?: number;
   accessStatus?: string;
-  constructor(message: string, status: number, extra?: { remainingAttempts?: number; accessStatus?: string }) {
+  detail?: string;
+  constructor(
+    message: string,
+    status: number,
+    extra?: { remainingAttempts?: number; accessStatus?: string; detail?: string }
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.remainingAttempts = extra?.remainingAttempts;
     this.accessStatus = extra?.accessStatus;
+    this.detail = extra?.detail;
   }
 }
 
@@ -236,43 +242,135 @@ export async function loginStaff(payload: { password: string; email?: string }):
   return data.user as StaffUser;
 }
 
-export async function logoutStaff(): Promise<void> {
-  let res: Response;
+type RawHttpResult = {
+  ok: boolean;
+  status: number;
+  data: Record<string, unknown>;
+};
+
+function delayMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function postViaXhr(
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  timeoutMs = 10000
+): Promise<RawHttpResult> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    xhr.timeout = timeoutMs;
+    for (const [key, value] of Object.entries(headers)) {
+      xhr.setRequestHeader(key, value);
+    }
+    xhr.onload = () => {
+      let data: Record<string, unknown> = {};
+      try {
+        const parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        if (parsed && typeof parsed === 'object') data = parsed as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+      resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        data,
+      });
+    };
+    xhr.onerror = () => reject(new Error('Request blocked or network unavailable'));
+    xhr.ontimeout = () => reject(new Error('Request timed out'));
+    xhr.onabort = () => reject(new Error('Request was aborted'));
+    try {
+      xhr.send(body);
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('Could not send request'));
+    }
+  });
+}
+
+async function postAuthLogout(
+  url: string,
+  fallbackError: string,
+  networkError: string
+): Promise<void> {
+  const jsonHeaders = getAuthHeaders({ 'Content-Type': 'application/json' });
+  const body = '{}';
+  let result: RawHttpResult | null = null;
+  let lastError: unknown = null;
+
+  // Attempt 1: Standard fetch with timeout + explicit JSON body (matches loginStaff).
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
   try {
-    res = await apiFetch('/api/auth/logout', { method: 'POST' });
-  } catch {
-    throw new ApiError(
-      'Network error while signing out. Check your connection and try again.',
-      0
-    );
+    const res = await apiFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+    const data = await parseJsonSafe(res);
+    result = { ok: res.ok, status: res.status, data };
+  } catch (err) {
+    lastError = err;
+    console.warn(`[logout] fetch failed for ${url}, retrying via XHR:`, err);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const data = await parseJsonSafe(res);
+
+  // Attempt 2: Same-origin XMLHttpRequest with full auth headers (bypasses broken fetch wrappers / QUIC hiccups).
+  if (!result) {
+    await delayMs(200);
+    try {
+      result = await postViaXhr(url, jsonHeaders, body);
+    } catch (err) {
+      lastError = err;
+      console.warn(`[logout] XHR retry failed for ${url}, retrying minimal headers:`, err);
+    }
+  }
+
+  // Attempt 3: Minimal same-origin XHR relying on HttpOnly cookie + Origin/Sec-Fetch-Site.
+  if (!result) {
+    await delayMs(200);
+    try {
+      result = await postViaXhr(url, { 'Content-Type': 'application/json' }, body);
+    } catch (err) {
+      lastError = err;
+      console.error(`[logout] all attempts failed for ${url}:`, err);
+    }
+  }
+
+  if (!result) {
+    const rawDetail =
+      lastError instanceof Error && lastError.message
+        ? lastError.message.slice(0, 120)
+        : '';
+    throw new ApiError(networkError, 0, rawDetail ? { detail: rawDetail } : undefined);
+  }
+
   // 401 means the server session is already expired or revoked — proceed to clear client state.
-  if (!res.ok && res.status !== 401) {
-    throw new ApiError(String(data.error || 'Could not sign out. Please try again.'), res.status);
+  if (!result.ok && result.status !== 401) {
+    throw new ApiError(String(result.data.error || fallbackError), result.status);
   }
   clearAllClientAuthState();
 }
 
+export async function logoutStaff(): Promise<void> {
+  await postAuthLogout(
+    '/api/auth/logout',
+    'Could not sign out. Please try again.',
+    'Network error while signing out. Check your connection and try again.'
+  );
+}
+
 export async function logoutAllDevices(): Promise<void> {
-  let res: Response;
-  try {
-    res = await apiFetch('/api/auth/logout-all', { method: 'POST' });
-  } catch {
-    throw new ApiError(
-      'Network error while signing out of all devices. Check your connection and try again.',
-      0
-    );
-  }
-  const data = await parseJsonSafe(res);
-  // 401 means the session is already expired or revoked — proceed to clear client state.
-  if (!res.ok && res.status !== 401) {
-    throw new ApiError(
-      String(data.error || 'Could not sign out of all devices. Please try again.'),
-      res.status
-    );
-  }
-  clearAllClientAuthState();
+  await postAuthLogout(
+    '/api/auth/logout-all',
+    'Could not sign out of all devices. Please try again.',
+    'Network error while signing out of all devices. Check your connection and try again.'
+  );
 }
 
 export async function requestPasswordReset(email: string): Promise<string> {
@@ -557,6 +655,7 @@ export async function submitCustomerSignature(payload: {
   hirerName: string;
   leftDocumentOption: RentalAgreement['leftDocumentOption'];
   agreedTerms: boolean;
+  docImages?: UploadedDocImage[];
 }): Promise<RentalAgreement> {
   const res = await customerFetch('/api/customer/sign', {
     method: 'POST',

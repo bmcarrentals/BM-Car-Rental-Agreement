@@ -225,11 +225,13 @@ function AuthenticatedPortal() {
       return true;
     } catch (err) {
       logoutInFlightRef.current = false;
+      const baseNetworkMsg =
+        mode === 'all' ? copy.logoutAllNetworkError : copy.logoutNetworkError;
       const msg =
         err instanceof ApiError && err.status === 0
-          ? mode === 'all'
-            ? copy.logoutAllNetworkError
-            : copy.logoutNetworkError
+          ? err.detail
+            ? `${baseNetworkMsg} (${err.detail})`
+            : baseNetworkMsg
           : err instanceof Error && err.message
             ? err.message
             : mode === 'all'
