@@ -2290,37 +2290,58 @@ function MainAgreementApp({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-center">
-                          <div className="rounded-xl bg-bm-field px-2 py-2">
-                            <div className="text-[10px] text-bm-muted truncate">
-                              {isAr ? 'إجمالي كم' : 'Total KM'}
-                            </div>
-                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
-                              {totals.totalKm}
-                            </div>
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-bm-muted px-0.5">
+                            <span className="font-medium">
+                              {isAr ? 'ملخص الكيلومترات (اختياري)' : 'KM Summary (Optional)'}
+                            </span>
+                            <span>
+                              {isAr
+                                ? 'لا يُضاف مبلغ الزيادة تلقائياً — أدخل المبلغ يدوياً بالأسفل'
+                                : 'No automatic charge — enter Excess km manually below'}
+                            </span>
                           </div>
-                          <div className="rounded-xl bg-bm-field px-2 py-2">
-                            <div className="text-[10px] text-bm-muted truncate">
-                              {isAr ? 'مجانية' : 'Free KM'}
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                            <div className="rounded-xl bg-bm-field px-2 py-2">
+                              <div className="text-[10px] text-bm-muted truncate">
+                                {isAr ? 'إجمالي كم' : 'Total KM'}
+                              </div>
+                              <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                                {agreement.mileageReturn.trim() !== '' ? totals.totalKm : '—'}
+                              </div>
                             </div>
-                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
-                              {totals.freeKm}
+                            <div className="rounded-xl bg-bm-field px-2 py-1.5">
+                              <label
+                                htmlFor="free-km-override"
+                                className="text-[10px] text-bm-muted truncate block"
+                              >
+                                {isAr ? 'مجانية (قابل للتعديل)' : 'Free KM (edit)'}
+                              </label>
+                              <input
+                                id="free-km-override"
+                                type="number"
+                                min="0"
+                                value={agreement.freeKmOverride}
+                                onChange={(e) => update('freeKmOverride', e.target.value)}
+                                placeholder={String(totals.freeKm)}
+                                className="w-full text-center font-mono tabular-nums text-sm font-bold text-bm-navy bg-transparent border-b border-transparent focus:border-bm-teal focus:outline-none mt-0.5"
+                              />
                             </div>
-                          </div>
-                          <div className="rounded-xl bg-bm-field px-2 py-2">
-                            <div className="text-[10px] text-bm-muted truncate">
-                              {isAr ? 'زائدة' : 'Excess KM'}
+                            <div className="rounded-xl bg-bm-field px-2 py-2">
+                              <div className="text-[10px] text-bm-muted truncate">
+                                {isAr ? 'زائدة' : 'Excess KM'}
+                              </div>
+                              <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                                {agreement.mileageReturn.trim() !== '' ? totals.excessKm : '—'}
+                              </div>
                             </div>
-                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
-                              {totals.excessKm}
-                            </div>
-                          </div>
-                          <div className="rounded-xl bg-bm-field px-2 py-2">
-                            <div className="text-[10px] text-bm-muted truncate">
-                              {isAr ? 'مستحقة' : 'Chargeable'}
-                            </div>
-                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
-                              {totals.billableKm}
+                            <div className="rounded-xl bg-bm-field px-2 py-2">
+                              <div className="text-[10px] text-bm-muted truncate">
+                                {isAr ? 'مستحقة' : 'Chargeable'}
+                              </div>
+                              <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                                {totals.excessChargeOmr > 0 ? totals.billableKm : '0'}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -2345,7 +2366,7 @@ function MainAgreementApp({
                             />
                           </div>
                           <div className="min-w-0">
-                            <InputLabel>{isAr ? 'زيادة الكيلو' : 'Excess km'}</InputLabel>
+                            <InputLabel>{isAr ? 'زيادة الكيلو (يدوي)' : 'Excess km (manual)'}</InputLabel>
                             <input
                               type="number"
                               step="0.001"
@@ -2353,8 +2374,27 @@ function MainAgreementApp({
                               value={agreement.excessKmChargesOverride}
                               onChange={(e) => update('excessKmChargesOverride', e.target.value)}
                               className={`${monoInputCls} min-w-0`}
-                              placeholder={formatOmr(totals.computedExcessCharge)}
+                              placeholder="0.000"
                             />
+                            {totals.excessKm > 0 && (
+                              <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-bm-muted">
+                                <span className="font-mono tabular-nums truncate">
+                                  {isAr ? 'المقترح:' : 'Ref:'} {formatOmr(totals.computedExcessCharge)}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    update(
+                                      'excessKmChargesOverride',
+                                      formatOmr(totals.computedExcessCharge)
+                                    )
+                                  }
+                                  className="text-bm-teal font-semibold hover:underline cursor-pointer shrink-0"
+                                >
+                                  {isAr ? 'تطبيق' : 'Use'}
+                                </button>
+                              </div>
+                            )}
                           </div>
                           <div className="min-w-0">
                             <InputLabel>{isAr ? 'بترول' : 'Petrol'}</InputLabel>

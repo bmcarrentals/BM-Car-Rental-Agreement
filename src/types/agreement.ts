@@ -217,7 +217,6 @@ export function computeAgreementTotals(a: RentalAgreement): ComputedTotals {
 
   const freeKm = a.freeKmOverride.trim() !== '' ? Math.max(0, parseNum(a.freeKmOverride)) : defaultFreeKm;
   const excessKm = hasReturnMileage ? Math.max(0, totalKm - freeKm) : 0;
-  const billableKm = excessKm;
   const excessKmRateOmr = a.vehicleClass === '4wd' ? 0.075 : 0.05;
   const computedExcessCharge = excessKm * excessKmRateOmr;
 
@@ -236,10 +235,12 @@ export function computeAgreementTotals(a: RentalAgreement): ComputedTotals {
     baseRentalOmr = perMonth > 0 ? perMonth * months : perDay * (totalDays || 30);
   }
 
+  // Owner decides manually: excess KM is only charged when an explicit amount is entered.
   const excessChargeOmr =
     a.excessKmChargesOverride.trim() !== ''
       ? Math.max(0, parseNum(a.excessKmChargesOverride))
-      : computedExcessCharge;
+      : 0;
+  const billableKm = excessChargeOmr > 0 ? excessKm : 0;
   const petrolOmr = Math.max(0, parseNum(a.petrol));
   const washingOmr = Math.max(0, parseNum(a.washing));
   const insuranceOmr = Math.max(0, parseNum(a.insuranceFee));
