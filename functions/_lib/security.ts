@@ -314,11 +314,18 @@ export async function revokeCustomerSessionsForAgreement(
     .run();
 }
 
-export async function revokeAllStaffSessions(env: Env): Promise<void> {
+export async function revokeAllStaffSessions(env: Env, userId?: string): Promise<number> {
   const now = new Date().toISOString();
-  await env.DB.prepare(
-    `UPDATE staff_sessions SET revoked_at = ? WHERE revoked_at IS NULL`
-  )
-    .bind(now)
-    .run();
+  const result = userId
+    ? await env.DB.prepare(
+        `UPDATE staff_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`
+      )
+        .bind(now, userId)
+        .run()
+    : await env.DB.prepare(
+        `UPDATE staff_sessions SET revoked_at = ? WHERE revoked_at IS NULL`
+      )
+        .bind(now)
+        .run();
+  return Number(result.meta?.changes || 0);
 }

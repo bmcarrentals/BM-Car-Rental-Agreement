@@ -8,11 +8,13 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FilePlus2,
   FileText,
   Link2,
   Loader2,
   LogOut,
+  Maximize2,
   MessageCircle,
   Printer,
   RefreshCw,
@@ -25,6 +27,8 @@ import {
 } from 'lucide-react';
 import { BmLogo } from './components/BmLogo';
 import { ContractDocument } from './components/ContractDocument';
+import { ScaledContractPreview } from './components/ScaledContractPreview';
+import { PdfPreviewModal } from './components/PdfPreviewModal';
 import { VehicleDamageDiagram } from './components/VehicleDamageDiagram';
 import { SignaturePad } from './components/SignaturePad';
 import { AgreementsHistory } from './components/AgreementsHistory';
@@ -58,6 +62,7 @@ import {
 } from './types/agreement';
 import {
   ApiError,
+  clearAllClientAuthState,
   clearDraftLocally,
   createSigningLink,
   deleteAgreementRecord,
@@ -95,7 +100,7 @@ function InputLabel({
 }
 
 const inputCls =
-  'w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy placeholder:text-bm-muted/65 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal transition-colors';
+  'w-full min-w-0 max-w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy placeholder:text-bm-muted/65 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal transition-colors';
 
 const monoInputCls = `${inputCls} font-mono tabular-nums`;
 
@@ -128,6 +133,9 @@ function AuthenticatedPortal() {
   const [emailConfigured, setEmailConfigured] = useState(true);
   const [company, setCompany] = useState<CompanyBranding | undefined>(undefined);
   const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
 
   useEffect(() => {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -136,47 +144,91 @@ function AuthenticatedPortal() {
 
   useEffect(() => {
     let active = true;
-    fetchAuthStatus()
-      .then((status) => {
-        if (!active) return;
-        setStaffUser(status.user);
-        setPasswordNotConfigured(Boolean(status.passwordNotConfigured));
-        setEmailConfigured(status.emailConfigured !== false);
-        if (status.company) {
-          setCompany(status.company);
-          if (status.company.defaultLanguage === 'ar' || status.company.defaultLanguage === 'en') {
-            setLang(status.company.defaultLanguage);
+    const checkSession = () => {
+      fetchAuthStatus()
+        .then((status) => {
+          if (!active) return;
+          setStaffUser(status.user);
+          setPasswordNotConfigured(Boolean(status.passwordNotConfigured));
+          setEmailConfigured(status.emailConfigured !== false);
+          if (status.company) {
+            setCompany(status.company);
+            if (status.company.defaultLanguage === 'ar' || status.company.defaultLanguage === 'en') {
+              setLang(status.company.defaultLanguage);
+            }
           }
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setAuthError(err instanceof Error ? err.message : 'Unable to reach server.');
-      })
-      .finally(() => {
-        if (active) setAuthLoading(false);
-      });
+        })
+        .catch((err) => {
+          if (!active) return;
+          setAuthError(err instanceof Error ? err.message : 'Unable to reach server.');
+        })
+        .finally(() => {
+          if (active) setAuthLoading(false);
+        });
+    };
+
+    checkSession();
+
+    // Prevent bfcache (iOS Safari / Android Chrome Back button) from restoring an old signed-in screen.
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setAuthLoading(true);
+        checkSession();
+      }
+    };
+    window.addEventListener('pageshow', handlePageShow);
+
     return () => {
       active = false;
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
-  const handleSignOut = async () => {
-    await logoutStaff();
-    clearDraftLocally();
+  const completeClientLogout = ({ error = '', notice = '' }: { error?: string; notice?: string } = {}) => {
+    clearAllClientAuthState();
     setStaffUser(null);
-    setAuthError('');
+    setLogoutError('');
+    setAuthError(error);
+    setAuthNotice(notice);
+    if (typeof window !== 'undefined') {
+      try {
+        window.history.replaceState(null, '', window.location.pathname);
+      } catch {
+        // ignore
+      }
+    }
   };
 
-  const handleForceLogin = (message: string) => {
-    clearDraftLocally();
-    setStaffUser(null);
-    setAuthError(message);
+  const handleSignOut = async (): Promise<boolean> => {
+    if (loggingOut) return false;
+    setLoggingOut(true);
+    setLogoutError('');
+    const copy = t(lang);
+    try {
+      await logoutStaff();
+      completeClientLogout({ notice: copy.loggedOutSuccess });
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof ApiError && err.status === 0
+          ? copy.logoutNetworkError
+          : err instanceof Error && err.message
+            ? err.message
+            : copy.logoutFailed;
+      setLogoutError(msg);
+      return false;
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const handleForceLogin = (message: string, tone: 'notice' | 'error' = 'notice') => {
+    completeClientLogout(tone === 'error' ? { error: message } : { notice: message });
   };
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-bm-canvas flex items-center justify-center p-6">
+      <div className="min-h-dvh bg-bm-canvas flex items-center justify-center p-6">
         <div className="inline-flex items-center gap-2.5 text-sm font-semibold text-bm-navy">
           <Loader2 className="w-5 h-5 animate-spin text-bm-teal" />
           <span>{lang === 'ar' ? 'جارٍ التحقق...' : 'Loading BM Car Rental...'}</span>
@@ -194,11 +246,14 @@ function AuthenticatedPortal() {
           setStaffUser(user);
           setPasswordNotConfigured(false);
           setAuthError('');
+          setAuthNotice('');
+          setLogoutError('');
         }}
         passwordNotConfigured={passwordNotConfigured}
         emailConfigured={emailConfigured}
         company={company}
         initialError={authError}
+        initialNotice={authNotice}
       />
     );
   }
@@ -208,6 +263,9 @@ function AuthenticatedPortal() {
       lang={lang}
       setLang={setLang}
       staffUser={staffUser}
+      loggingOut={loggingOut}
+      logoutError={logoutError}
+      onClearLogoutError={() => setLogoutError('')}
       onSignOut={handleSignOut}
       onForceLogin={handleForceLogin}
       onCompanyUpdated={(settings: AppSettings) => {
@@ -220,8 +278,7 @@ function AuthenticatedPortal() {
         });
       }}
       onSessionExpired={() => {
-        setStaffUser(null);
-        setAuthError(t(lang).sessionExpired);
+        completeClientLogout({ error: t(lang).sessionExpired });
       }}
     />
   );
@@ -233,6 +290,9 @@ function MainAgreementApp({
   lang,
   setLang,
   staffUser,
+  loggingOut,
+  logoutError,
+  onClearLogoutError,
   onSignOut,
   onForceLogin,
   onCompanyUpdated,
@@ -241,14 +301,19 @@ function MainAgreementApp({
   lang: Language;
   setLang: React.Dispatch<React.SetStateAction<Language>>;
   staffUser: StaffUser;
-  onSignOut: () => Promise<void>;
-  onForceLogin: (message: string) => void;
+  loggingOut: boolean;
+  logoutError: string;
+  onClearLogoutError: () => void;
+  onSignOut: () => Promise<boolean>;
+  onForceLogin: (message: string, tone?: 'notice' | 'error') => void;
   onCompanyUpdated: (settings: AppSettings) => void;
   onSessionExpired: () => void;
 }) {
   const [view, setView] = useState<AppView>('wizard');
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [previewPage, setPreviewPage] = useState<number>(1);
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const [fullScreenPreview, setFullScreenPreview] = useState(false);
   const [agreements, setAgreements] = useState<RentalAgreement[]>([]);
   const [agreement, setAgreement] = useState<RentalAgreement>(() => {
     const savedDraft = loadDraftLocally();
@@ -304,11 +369,14 @@ function MainAgreementApp({
   }, []);
 
   useEffect(() => {
+    if (loggingOut) return;
     const timer = window.setTimeout(() => {
-      saveDraftLocally(agreement);
+      if (!loggingOut) {
+        saveDraftLocally(agreement);
+      }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [agreement]);
+  }, [agreement, loggingOut]);
 
   useEffect(() => {
     if (!toast) return;
@@ -905,17 +973,17 @@ function MainAgreementApp({
   };
 
   return (
-    <div className="min-h-screen bg-bm-canvas text-bm-navy flex flex-col overflow-x-hidden">
-      {/* Compact Top Bar (56px, zero mobile overflow) */}
-      <header className="no-print sticky top-0 z-30 h-14 bg-bm-navy text-white border-b border-white/10">
-        <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-3 md:gap-8 min-w-0">
+    <div className="min-h-dvh bg-bm-canvas text-bm-navy flex flex-col">
+      {/* Compact Top Bar (fits 320px+ with zero overflow) */}
+      <header className="no-print sticky top-0 z-30 bg-bm-navy text-white border-b border-white/10 safe-top">
+        <div className="max-w-7xl mx-auto h-14 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3 md:gap-8 min-w-0">
           <button
             type="button"
             onClick={() => setView('wizard')}
-            className="flex items-center gap-2 sm:gap-2.5 min-w-0 cursor-pointer"
+            className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 md:flex-initial cursor-pointer"
           >
-            <BmLogo variant="onDark" className="h-6 sm:h-7 w-auto shrink-0" />
-            <span className="text-[15px] sm:text-base font-bold tracking-tight text-white truncate">
+            <BmLogo variant="onDark" className="h-5 sm:h-7 w-auto shrink-0" />
+            <span className="text-[13px] sm:text-base font-bold tracking-tight text-white truncate">
               {copy.appName}
             </span>
           </button>
@@ -945,12 +1013,12 @@ function MainAgreementApp({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={handleDownloadPdf}
               disabled={exportingPdf}
-              className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-4 rounded-lg bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center gap-1 sm:gap-1.5 h-9 px-2.5 sm:px-4 rounded-lg bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
             >
               {exportingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -971,16 +1039,52 @@ function MainAgreementApp({
             </button>
             <button
               type="button"
-              onClick={onSignOut}
-              title={`${copy.signOut} (${staffUser.email})`}
-              aria-label={copy.signOut}
-              className="inline-flex items-center justify-center h-9 w-9 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0 cursor-pointer"
+              onClick={() => void onSignOut()}
+              disabled={loggingOut}
+              aria-busy={loggingOut}
+              title={loggingOut ? copy.loggingOut : `${copy.signOut} (${staffUser.email})`}
+              aria-label={loggingOut ? copy.loggingOut : copy.signOut}
+              className="inline-flex items-center justify-center h-9 w-9 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors shrink-0 disabled:opacity-60 cursor-pointer"
             >
-              <LogOut className="w-4 h-4" />
+              {loggingOut ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LogOut className="w-4 h-4" />
+              )}
             </button>
           </div>
         </div>
       </header>
+
+      {/* Logout Error Banner */}
+      {logoutError && !showSettings && (
+        <div role="alert" className="no-print bg-red-50 border-b border-red-200 px-3 sm:px-6 py-2.5">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-red-800">
+            <span className="inline-flex items-center gap-2 font-medium min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="break-words">{logoutError}</span>
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void onSignOut()}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100 disabled:opacity-60 cursor-pointer"
+              >
+                {loggingOut && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{loggingOut ? copy.loggingOut : isAr ? 'إعادة المحاولة' : 'Retry'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClearLogoutError}
+                className="text-xs font-semibold underline cursor-pointer"
+              >
+                {isAr ? 'إخفاء' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Temporary Password Reminder Banner */}
       {staffUser.isTemporaryPassword && (
@@ -1002,7 +1106,7 @@ function MainAgreementApp({
       )}
 
       {/* Main Content */}
-      <main className="no-print flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 md:pb-10">
+      <main className="no-print flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-10">
         {pdfError && (
           <div
             role="alert"
@@ -1049,9 +1153,9 @@ function MainAgreementApp({
         ) : (
           <div className="space-y-5">
             {/* Workspace Header + EN / العربية toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="text-xl sm:text-2xl font-bold text-bm-navy tracking-tight">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+              <div className="min-w-0">
+                <h1 className="text-lg sm:text-2xl font-bold text-bm-navy tracking-tight break-words">
                   {step === 1
                     ? copy.newAgreement
                     : step === 2
@@ -1065,16 +1169,16 @@ function MainAgreementApp({
                 </p>
               </div>
 
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                 <div
-                  className="inline-flex items-center p-0.5 rounded-full border border-bm-teal bg-white"
+                  className="inline-flex items-center p-0.5 rounded-full border border-bm-teal bg-white shrink-0"
                   role="group"
                   aria-label="Language switch"
                 >
                   <button
                     type="button"
                     onClick={() => setLang('en')}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       lang === 'en' ? 'bg-bm-teal text-white' : 'text-bm-navy hover:text-bm-teal'
                     }`}
                   >
@@ -1083,7 +1187,7 @@ function MainAgreementApp({
                   <button
                     type="button"
                     onClick={() => setLang('ar')}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       lang === 'ar' ? 'bg-bm-teal text-white' : 'text-bm-navy hover:text-bm-teal'
                     }`}
                   >
@@ -1106,19 +1210,19 @@ function MainAgreementApp({
             {/* 4-Step Progress Stepper */}
             <nav
               aria-label="Agreement steps"
-              className="bg-white rounded-2xl border border-bm-border px-3 py-3 sm:px-6"
+              className="bg-white rounded-2xl border border-bm-border px-1.5 py-2.5 sm:px-6 sm:py-3"
             >
-              <ol className="grid grid-cols-4 items-center relative">
+              <ol className="grid grid-cols-4 items-start relative">
                 {[1, 2, 3, 4].map((num, idx) => {
                   const s = num as 1 | 2 | 3 | 4;
                   const isActive = step === s;
                   const isDone = step > s || (s === 4 && Boolean(agreement.hirerSignature));
                   return (
-                    <li key={num} className="relative flex flex-col items-center">
+                    <li key={num} className="relative flex flex-col items-center min-w-0">
                       {idx < 3 && (
                         <span
                           aria-hidden="true"
-                          className={`absolute top-4 start-1/2 w-full h-[2px] ${
+                          className={`absolute top-3.5 sm:top-4 start-1/2 w-full h-[2px] ${
                             step > num ? 'bg-bm-teal' : 'bg-slate-200'
                           }`}
                         />
@@ -1126,10 +1230,10 @@ function MainAgreementApp({
                       <button
                         type="button"
                         onClick={() => handleGoStep(s)}
-                        className="relative z-10 flex flex-col items-center gap-1.5 cursor-pointer group"
+                        className="relative z-10 flex flex-col items-center gap-1 sm:gap-1.5 cursor-pointer group w-full px-0.5"
                       >
                         <span
-                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold tabular-nums transition-colors ${
+                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-xs font-bold tabular-nums transition-colors shrink-0 ${
                             isActive
                               ? 'bg-bm-teal text-white ring-4 ring-bm-teal/15'
                               : isDone
@@ -1137,10 +1241,10 @@ function MainAgreementApp({
                                 : 'bg-slate-200 text-bm-navy group-hover:bg-slate-300'
                           }`}
                         >
-                          {isDone && !isActive ? <Check className="w-4 h-4" /> : num}
+                          {isDone && !isActive ? <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> : num}
                         </span>
                         <span
-                          className={`text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                          className={`text-[10px] sm:text-xs font-semibold leading-tight text-center break-words ${
                             isActive ? 'text-bm-teal' : 'text-bm-navy'
                           }`}
                         >
@@ -1156,11 +1260,11 @@ function MainAgreementApp({
             {serverError && (
               <div
                 role="alert"
-                className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-medium text-red-800 flex items-center justify-between gap-3"
+                className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-sm font-medium text-red-800 flex flex-wrap items-center justify-between gap-2.5"
               >
-                <span className="flex items-center gap-2 min-w-0">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{serverError}</span>
+                <span className="flex items-start gap-2 min-w-0 flex-1">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words">{serverError}</span>
                 </span>
                 <button
                   type="button"
@@ -1202,7 +1306,7 @@ function MainAgreementApp({
                           </span>
                         </div>
 
-                        <div className="max-w-[200px]">
+                        <div className="w-full sm:max-w-[200px]">
                           <InputLabel>{isAr ? 'رقم العقد' : 'No.'}</InputLabel>
                           <input
                             type="text"
@@ -1256,7 +1360,7 @@ function MainAgreementApp({
                                 value={agreement.countryCode}
                                 onChange={(e) => update('countryCode', e.target.value)}
                                 aria-label="Country code"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-semibold text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal shrink-0 w-[118px] sm:w-[130px]"
+                                className="h-11 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-sm font-semibold text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal shrink-0 w-[104px] sm:w-[130px]"
                               >
                                 {COUNTRIES.map((c) => (
                                   <option key={c.iso} value={c.dialCode}>
@@ -1515,7 +1619,7 @@ function MainAgreementApp({
                                   const nextCode = e.target.value;
                                   update('plateNumber', nextCode ? `${nextCode} ${digits}`.trim() : digits);
                                 }}
-                                className="h-11 px-2.5 rounded-xl border border-bm-border bg-white text-sm font-mono font-bold text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 shrink-0"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-base sm:text-sm font-mono font-bold text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 shrink-0 max-w-[108px]"
                               >
                                 <option value="">{copy.plateCode}</option>
                                 {OMAN_PLATE_CODES.map((code) => (
@@ -1613,7 +1717,7 @@ function MainAgreementApp({
 
                       {/* Rate Applicable */}
                       <section className="space-y-4">
-                        <div className="flex items-center justify-between border-b border-bm-border/70 pb-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-bm-border/70 pb-2">
                           <h2 className="text-base font-bold text-bm-navy">
                             {isAr ? 'سعر الإيجار' : 'Rate Applicable'}
                           </h2>
@@ -1635,7 +1739,7 @@ function MainAgreementApp({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <InputLabel>{isAr ? 'السعر اليومي' : 'Per Day (O.R.)'}</InputLabel>
                             <input
@@ -1681,7 +1785,7 @@ function MainAgreementApp({
                           {isAr ? 'مدة التأجير' : 'Rent Period'}
                         </h2>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                           <div>
                             <InputLabel>{isAr ? 'من' : 'From'}</InputLabel>
                             <input
@@ -1700,7 +1804,7 @@ function MainAgreementApp({
                               className={monoInputCls}
                             />
                           </div>
-                          <div className="col-span-2 sm:col-span-1">
+                          <div>
                             <InputLabel>{isAr ? 'عدد الأيام' : 'Total Days'}</InputLabel>
                             <input
                               type="number"
@@ -1732,7 +1836,7 @@ function MainAgreementApp({
                                   update('timeOut', `${e.target.value}:${minute}`);
                                 }}
                                 aria-label="Hour out"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                                className="h-11 min-w-0 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-sm font-mono font-semibold text-bm-navy"
                               >
                                 {TIME_HOURS.map((h) => (
                                   <option key={h} value={h}>{h}</option>
@@ -1745,7 +1849,7 @@ function MainAgreementApp({
                                   update('timeOut', `${hour}:${e.target.value}`);
                                 }}
                                 aria-label="Minute out"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                                className="h-11 min-w-0 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-sm font-mono font-semibold text-bm-navy"
                               >
                                 {TIME_MINUTES.map((m) => (
                                   <option key={m} value={m}>:{m}</option>
@@ -1757,7 +1861,7 @@ function MainAgreementApp({
                                   update('timeOutMeridiem', e.target.value as 'AM' | 'PM')
                                 }
                                 aria-label="AM/PM out"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-xs font-bold text-bm-navy"
+                                className="h-11 min-w-0 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-xs font-bold text-bm-navy"
                               >
                                 <option value="AM">AM</option>
                                 <option value="PM">PM</option>
@@ -1784,7 +1888,7 @@ function MainAgreementApp({
                                   update('timeOfReturn', `${e.target.value}:${minute}`);
                                 }}
                                 aria-label="Hour return"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                                className="h-11 min-w-0 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-sm font-mono font-semibold text-bm-navy"
                               >
                                 {TIME_HOURS.map((h) => (
                                   <option key={h} value={h}>{h}</option>
@@ -1797,7 +1901,7 @@ function MainAgreementApp({
                                   update('timeOfReturn', `${hour}:${e.target.value}`);
                                 }}
                                 aria-label="Minute return"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                                className="h-11 min-w-0 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-sm font-mono font-semibold text-bm-navy"
                               >
                                 {TIME_MINUTES.map((m) => (
                                   <option key={m} value={m}>:{m}</option>
@@ -1809,7 +1913,7 @@ function MainAgreementApp({
                                   update('timeReturnMeridiem', e.target.value as 'AM' | 'PM')
                                 }
                                 aria-label="AM/PM return"
-                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-xs font-bold text-bm-navy"
+                                className="h-11 min-w-0 px-1.5 sm:px-2 rounded-xl border border-bm-border bg-white text-base sm:text-xs font-bold text-bm-navy"
                               >
                                 <option value="AM">AM</option>
                                 <option value="PM">PM</option>
@@ -1841,7 +1945,7 @@ function MainAgreementApp({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-center">
                           <div className="rounded-xl bg-bm-field px-2 py-2">
                             <div className="text-[10px] text-bm-muted truncate">
                               {isAr ? 'إجمالي كم' : 'Total KM'}
@@ -1882,7 +1986,7 @@ function MainAgreementApp({
                         <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
                           {isAr ? 'قيمة (ريال / بيسة)' : 'Rate (R.O. / Bzs)'}
                         </h2>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-3">
                           <div>
                             <InputLabel>{isAr ? 'المبلغ المستلم' : 'Net Rcvd'}</InputLabel>
                             <input
@@ -2064,7 +2168,7 @@ function MainAgreementApp({
                           )}
                         </div>
 
-                        <div className="rounded-xl border border-bm-border bg-white p-2 overflow-hidden">
+                        <div className="rounded-xl border border-bm-border bg-white p-2 min-w-0 max-w-full overflow-hidden">
                           <VehicleDamageDiagram
                             markers={agreement.damageMarkers}
                             interactive
@@ -2087,7 +2191,7 @@ function MainAgreementApp({
                               ? 'تركت بإرادتي:'
                               : 'I had left my (identity card / passport) on my own option:'}
                           </span>
-                          <div className="grid grid-cols-3 gap-2">
+                          <div className="grid grid-cols-1 min-[360px]:grid-cols-3 gap-2">
                             {(
                               [
                                 ['id_card', copy.idCard],
@@ -2099,7 +2203,7 @@ function MainAgreementApp({
                                 key={val}
                                 type="button"
                                 onClick={() => update('leftDocumentOption', val)}
-                                className={`h-10 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                                className={`min-h-[42px] h-auto py-2 px-2 rounded-xl border text-xs font-semibold leading-tight transition-colors cursor-pointer ${
                                   agreement.leftDocumentOption === val
                                     ? 'bg-bm-navy text-white border-bm-navy'
                                     : 'bg-white text-bm-navy border-bm-border hover:bg-bm-field'
@@ -2192,12 +2296,12 @@ function MainAgreementApp({
                   )}
 
                   {/* Step Navigation Buttons */}
-                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-bm-border/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 pt-4 border-t border-bm-border/70">
                     {step > 1 ? (
                       <button
                         type="button"
                         onClick={() => handleGoStep((step - 1) as 1 | 2 | 3 | 4)}
-                        className="inline-flex items-center justify-center gap-1.5 h-12 px-5 rounded-xl border border-bm-border bg-white text-bm-navy text-sm font-semibold hover:bg-bm-field transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 h-12 px-4 sm:px-5 rounded-xl border border-bm-border bg-white text-bm-navy text-sm font-semibold hover:bg-bm-field transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
                         <span>{copy.back}</span>
@@ -2206,7 +2310,7 @@ function MainAgreementApp({
                       <button
                         type="button"
                         onClick={handleStartNew}
-                        className="inline-flex items-center justify-center gap-1.5 h-12 px-4 rounded-xl text-bm-muted hover:text-bm-navy text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center justify-center gap-1.5 h-12 px-3 sm:px-4 rounded-xl text-bm-muted hover:text-bm-navy text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <RotateCcw className="w-4 h-4" />
                         <span>{isAr ? 'مسح النموذج' : 'Reset'}</span>
@@ -2216,38 +2320,101 @@ function MainAgreementApp({
                     <button
                       type="button"
                       onClick={() => handleGoStep((step + 1) as 1 | 2 | 3 | 4)}
-                      className="flex-1 sm:flex-none sm:min-w-[200px] inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                      className="flex-1 min-w-0 sm:flex-none sm:min-w-[200px] inline-flex items-center justify-center gap-2 h-12 px-4 sm:px-6 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
                     >
-                      <span>{step === 3 ? copy.generatePdf : copy.continue}</span>
-                      <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+                      <span className="truncate">{step === 3 ? copy.generatePdf : copy.continue}</span>
+                      <ChevronRight className="w-4 h-4 rtl:rotate-180 shrink-0" />
                     </button>
                   </div>
                 </div>
 
+                {/* Mobile Collapsible Bilingual Preview (< lg) */}
+                <section className="lg:hidden bg-white rounded-2xl border border-bm-border overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-3">
+                    <button
+                      type="button"
+                      onClick={() => setMobilePreviewOpen((prev) => !prev)}
+                      className="flex items-center gap-2 text-sm font-bold text-bm-navy min-w-0 cursor-pointer"
+                    >
+                      <Eye className="w-4 h-4 text-bm-teal shrink-0" />
+                      <span className="truncate">
+                        {mobilePreviewOpen
+                          ? isAr
+                            ? 'إخفاء معاينة PDF'
+                            : 'Hide PDF Preview'
+                          : isAr
+                            ? 'معاينة PDF (٤ صفحات)'
+                            : 'Preview PDF (4 Pages)'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFullScreenPreview(true)}
+                      className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-bm-border bg-bm-field text-xs font-semibold text-bm-navy hover:border-bm-teal hover:text-bm-teal shrink-0 whitespace-nowrap cursor-pointer"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>{isAr ? 'ملء الشاشة' : 'Full Screen'}</span>
+                    </button>
+                  </div>
+
+                  {mobilePreviewOpen && (
+                    <div className="border-t border-bm-border/70 p-3 space-y-3 bg-slate-100/70">
+                      <div className="flex items-center justify-center gap-1.5 overflow-x-auto touch-scroll-x">
+                        {[1, 2, 3, 4].map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setPreviewPage(p)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-semibold shrink-0 cursor-pointer transition-colors ${
+                              previewPage === p
+                                ? 'bg-bm-teal text-white'
+                                : 'bg-white border border-bm-border text-bm-navy'
+                            }`}
+                          >
+                            {isAr ? `ص ${p}` : `P${p}`}
+                          </button>
+                        ))}
+                      </div>
+                      <ScaledContractPreview agreement={agreement} visiblePage={previewPage} />
+                    </div>
+                  )}
+                </section>
+
                 {/* Live Bilingual Preview (Desktop lg+) */}
-                <aside className="hidden lg:block sticky top-20 space-y-3">
+                <aside className="hidden lg:block sticky top-20 space-y-3 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-bm-muted">
+                    <span className="text-xs font-semibold text-bm-muted truncate">
                       {copy.previewTitle} · {copy.pagesCount}
                     </span>
-                    <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg">
-                      {[1, 2, 3, 4].map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setPreviewPage(p)}
-                          className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
-                            previewPage === p
-                              ? 'bg-white text-bm-navy shadow-sm'
-                              : 'text-bm-muted hover:text-bm-navy'
-                          }`}
-                        >
-                          P{p}
-                        </button>
-                      ))}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg">
+                        {[1, 2, 3, 4].map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setPreviewPage(p)}
+                            className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+                              previewPage === p
+                                ? 'bg-white text-bm-navy shadow-sm'
+                                : 'text-bm-muted hover:text-bm-navy'
+                            }`}
+                          >
+                            P{p}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFullScreenPreview(true)}
+                        title={isAr ? 'ملء الشاشة' : 'Full Screen'}
+                        aria-label={isAr ? 'ملء الشاشة' : 'Full Screen'}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-bm-border bg-white text-bm-navy hover:border-bm-teal hover:text-bm-teal cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                  <ContractDocument agreement={agreement} visiblePage={previewPage} />
+                  <ScaledContractPreview agreement={agreement} visiblePage={previewPage} />
                 </aside>
               </div>
             ) : (
@@ -2363,20 +2530,30 @@ function MainAgreementApp({
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-semibold text-bm-navy">
-                      <FileText className="w-4 h-4 text-bm-teal" />
+                      <FileText className="w-4 h-4 text-bm-teal shrink-0" />
                       <span>{copy.pagesCount}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleGoStep(3)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-bm-teal hover:underline cursor-pointer"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
-                      <span>{isAr ? 'تعديل التوقيع أو البيانات' : 'Edit details or signatures'}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setFullScreenPreview(true)}
+                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-bm-border bg-white text-xs font-semibold text-bm-navy hover:border-bm-teal hover:text-bm-teal whitespace-nowrap cursor-pointer"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span>{isAr ? 'ملء الشاشة' : 'Full Screen'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleGoStep(3)}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-bm-teal hover:underline cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                        <span>{isAr ? 'تعديل التوقيع أو البيانات' : 'Edit details or signatures'}</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <ContractDocument agreement={agreement} />
+                  <ScaledContractPreview agreement={agreement} />
                 </div>
               </div>
             )}
@@ -2384,20 +2561,11 @@ function MainAgreementApp({
         )}
       </main>
 
-      {/* Offscreen A4 PDF capture nodes */}
-      <div
-        aria-hidden="true"
-        style={{
-          position: 'fixed',
-          left: '-12000px',
-          top: 0,
-          width: '794px',
-          pointerEvents: 'none',
-          opacity: 1,
-          zIndex: -1,
-        }}
-      >
-        <ContractDocument agreement={agreement} pageRefs={captureRefs} captureMode />
+      {/* Offscreen A4 PDF capture nodes (isolated sandbox prevents mobile viewport overflow) */}
+      <div aria-hidden="true" className="pdf-capture-sandbox">
+        <div className="pdf-capture-canvas">
+          <ContractDocument agreement={agreement} pageRefs={captureRefs} captureMode />
+        </div>
       </div>
 
       {/* Vector Print / Save PDF nodes */}
@@ -2410,16 +2578,16 @@ function MainAgreementApp({
         aria-label="Mobile navigation"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-bm-border safe-bottom"
       >
-        <div className="grid grid-cols-3 h-14 items-center">
+        <div className="grid grid-cols-3 min-h-14 py-1 items-center">
           <button
             type="button"
             onClick={() => setView('wizard')}
-            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] transition-colors cursor-pointer ${
+            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] px-1 min-w-0 transition-colors cursor-pointer ${
               view === 'wizard' ? 'text-bm-teal font-bold' : 'text-bm-muted font-medium'
             }`}
           >
-            <FilePlus2 className="w-5 h-5" />
-            <span className="text-[11px] leading-none whitespace-nowrap">
+            <FilePlus2 className="w-5 h-5 shrink-0" />
+            <span className="text-[11px] leading-tight truncate max-w-full">
               {isAr ? 'عقد جديد' : 'New'}
             </span>
           </button>
@@ -2427,12 +2595,12 @@ function MainAgreementApp({
           <button
             type="button"
             onClick={() => setView('history')}
-            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] transition-colors cursor-pointer ${
+            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] px-1 min-w-0 transition-colors cursor-pointer ${
               view === 'history' ? 'text-bm-teal font-bold' : 'text-bm-muted font-medium'
             }`}
           >
-            <FileText className="w-5 h-5" />
-            <span className="text-[11px] leading-none whitespace-nowrap tabular-nums">
+            <FileText className="w-5 h-5 shrink-0" />
+            <span className="text-[11px] leading-tight truncate max-w-full tabular-nums">
               {copy.agreements}
               {agreements.length > 0 ? ` (${agreements.length})` : ''}
             </span>
@@ -2442,10 +2610,10 @@ function MainAgreementApp({
             type="button"
             onClick={handleSaveDraft}
             disabled={saving}
-            className="flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] text-bm-muted hover:text-bm-teal font-medium transition-colors disabled:opacity-50 cursor-pointer"
+            className="flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] px-1 min-w-0 text-bm-muted hover:text-bm-teal font-medium transition-colors disabled:opacity-50 cursor-pointer"
           >
-            <Save className="w-5 h-5" />
-            <span className="text-[11px] leading-none whitespace-nowrap">
+            <Save className="w-5 h-5 shrink-0" />
+            <span className="text-[11px] leading-tight truncate max-w-full">
               {saving ? '...' : isAr ? 'حفظ' : 'Save'}
             </span>
           </button>
@@ -2461,6 +2629,9 @@ function MainAgreementApp({
           onSignOut={onSignOut}
           onForceLogin={onForceLogin}
           onShowToast={showToast}
+          loggingOut={loggingOut}
+          logoutError={logoutError}
+          onClearLogoutError={onClearLogoutError}
         />
       )}
 
@@ -2487,11 +2658,23 @@ function MainAgreementApp({
         />
       )}
 
+      {/* Full-Screen Scaled PDF Preview Modal */}
+      {fullScreenPreview && (
+        <PdfPreviewModal
+          agreement={agreement}
+          lang={lang}
+          initialPage={step < 4 ? previewPage : 'all'}
+          onClose={() => setFullScreenPreview(false)}
+          onDownloadPdf={handleDownloadPdf}
+          exportingPdf={exportingPdf}
+        />
+      )}
+
       {/* Toast */}
       {toast && (
         <div
           role="status"
-          className={`no-print fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] truncate px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg transition-transform ${
+          className={`no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-1.5rem)] break-words text-center px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg transition-transform ${
             toast.tone === 'err' ? 'bg-red-800 text-white' : 'bg-bm-navy text-white'
           }`}
         >

@@ -1,4 +1,4 @@
-import { clearSessionCookie, jsonResponse } from '../../_lib/auth';
+import { appendClearSessionCookies, jsonResponse } from '../../_lib/auth';
 import { hashPassword, sha256Hex, validateStrongPassword } from '../../_lib/crypto';
 import { buildSecurityNoticeEmail, sendEmail } from '../../_lib/email';
 import { getOrInitAppSettings, revokeAllStaffSessions, writeAuditLog } from '../../_lib/security';
@@ -99,7 +99,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
     )
       .bind(now, row.user_id, row.id)
       .run();
-    await revokeAllStaffSessions(context.env);
+    await revokeAllStaffSessions(context.env, row.user_id);
 
     await context.env.DB.prepare(
       `UPDATE app_settings SET password_changed_at = ?, updated_at = ? WHERE id = 'default'`
@@ -128,10 +128,12 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       actorId: row.user_id,
     });
 
-    return jsonResponse(
-      { ok: true, message: 'Password reset successfully. Please sign in with your new password.' },
-      200,
-      { 'Set-Cookie': clearSessionCookie(context.request) }
+    return appendClearSessionCookies(
+      jsonResponse(
+        { ok: true, message: 'Password reset successfully. Please sign in with your new password.' },
+        200
+      ),
+      context.request
     );
   } catch (err) {
     console.error('reset password error:', err);

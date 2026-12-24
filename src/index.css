@@ -33,7 +33,25 @@
   body {
     margin: 0;
     min-height: 100vh;
-    overflow-x: hidden;
+    min-height: 100dvh;
+    background-color: var(--color-bm-canvas);
+  }
+
+  /* Prevent iOS Safari intrinsic min-width overflow on date/time controls */
+  input[type="date"],
+  input[type="time"],
+  input[type="datetime-local"] {
+    min-width: 0;
+    max-width: 100%;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  /* Keep flexbox/grid form controls safely shrinkable */
+  input,
+  select,
+  textarea {
+    max-width: 100%;
   }
 
   .tabular-nums {
@@ -54,8 +72,45 @@
   unicode-bidi: isolate;
 }
 
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}
+
 .safe-bottom {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.safe-bottom-lg {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.touch-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.touch-scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* Isolate offscreen fixed-width A4 capture nodes so they never affect mobile layout width */
+.pdf-capture-sandbox {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.pdf-capture-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 794px;
+  opacity: 1;
 }
 
 /* Smooth fade-in only for compositor properties */

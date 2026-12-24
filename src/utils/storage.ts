@@ -142,7 +142,7 @@ async function apiFetch(input: string, init: RequestInit = {}): Promise<Response
   if (init.headers) {
     new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   }
-  return fetch(input, { ...init, credentials: 'same-origin', headers });
+  return fetch(input, { ...init, credentials: 'same-origin', cache: 'no-store', headers });
 }
 
 async function customerFetch(input: string, init: RequestInit = {}): Promise<Response> {
@@ -150,7 +150,7 @@ async function customerFetch(input: string, init: RequestInit = {}): Promise<Res
   if (init.headers) {
     new Headers(init.headers).forEach((value, key) => headers.set(key, value));
   }
-  return fetch(input, { ...init, credentials: 'same-origin', headers });
+  return fetch(input, { ...init, credentials: 'same-origin', cache: 'no-store', headers });
 }
 
 // Local unsaved draft helpers — strictly for recovering in-progress edits on the device.
@@ -180,6 +180,12 @@ export function clearDraftLocally(): void {
   }
 }
 
+export function clearAllClientAuthState(): void {
+  setSessionBearerToken(null);
+  clearProtectedImageCache();
+  clearDraftLocally();
+}
+
 export function getNextAgreementNumber(list: RentalAgreement[]): string {
   let maxNum = 218;
   for (const item of list) {
@@ -200,11 +206,16 @@ export async function fetchAuthStatus(): Promise<AuthStatusResponse> {
   if (!res.ok) {
     throw new ApiError(String(data.error || 'Could not verify session status.'), res.status);
   }
+  const authenticated = Boolean(data.authenticated) && Boolean(data.user);
+  if (!authenticated) {
+    setSessionBearerToken(null);
+    clearProtectedImageCache();
+  }
   return {
-    authenticated: Boolean(data.authenticated),
+    authenticated,
     passwordNotConfigured: Boolean(data.passwordNotConfigured),
     emailConfigured: Boolean(data.emailConfigured),
-    user: (data.user as StaffUser) || null,
+    user: authenticated ? (data.user as StaffUser) : null,
     company: data.company as CompanyBranding | undefined,
   };
 }
@@ -226,22 +237,42 @@ export async function loginStaff(payload: { password: string; email?: string }):
 }
 
 export async function logoutStaff(): Promise<void> {
+  let res: Response;
   try {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
-  } finally {
-    setSessionBearerToken(null);
-    clearProtectedImageCache();
+    res = await apiFetch('/api/auth/logout', { method: 'POST' });
+  } catch {
+    throw new ApiError(
+      'Network error while signing out. Check your connection and try again.',
+      0
+    );
   }
+  const data = await parseJsonSafe(res);
+  // 401 means the server session is already expired or revoked — proceed to clear client state.
+  if (!res.ok && res.status !== 401) {
+    throw new ApiError(String(data.error || 'Could not sign out. Please try again.'), res.status);
+  }
+  clearAllClientAuthState();
 }
 
 export async function logoutAllDevices(): Promise<void> {
-  const res = await apiFetch('/api/auth/logout-all', { method: 'POST' });
-  const data = await parseJsonSafe(res);
-  if (!res.ok) {
-    throw new ApiError(String(data.error || 'Could not sign out of all devices.'), res.status);
+  let res: Response;
+  try {
+    res = await apiFetch('/api/auth/logout-all', { method: 'POST' });
+  } catch {
+    throw new ApiError(
+      'Network error while signing out of all devices. Check your connection and try again.',
+      0
+    );
   }
-  setSessionBearerToken(null);
-  clearProtectedImageCache();
+  const data = await parseJsonSafe(res);
+  // 401 means the session is already expired or revoked — proceed to clear client state.
+  if (!res.ok && res.status !== 401) {
+    throw new ApiError(
+      String(data.error || 'Could not sign out of all devices. Please try again.'),
+      res.status
+    );
+  }
+  clearAllClientAuthState();
 }
 
 export async function requestPasswordReset(email: string): Promise<string> {
@@ -344,7 +375,7 @@ export async function confirmPasswordChange(payload: {
   if (!res.ok) {
     throw new ApiError(String(data.error || 'Could not confirm password change.'), res.status);
   }
-  setSessionBearerToken(null);
+  clearAllClientAuthState();
   return String(data.message || 'Password updated successfully.');
 }
 

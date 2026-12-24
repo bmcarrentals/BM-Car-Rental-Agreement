@@ -17,6 +17,8 @@ export function jsonResponse(
   const headers = new Headers({
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+    'Pragma': 'no-cache',
+    'Expires': '0',
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
@@ -66,6 +68,9 @@ export function normalizeEmail(raw: string): string {
 }
 
 export function isHttpsRequest(request: Request): boolean {
+  const forwardedProto = request.headers.get('X-Forwarded-Proto')?.split(',')[0]?.trim().toLowerCase();
+  if (forwardedProto === 'https') return true;
+  if (forwardedProto === 'http') return false;
   try {
     return new URL(request.url).protocol === 'https:';
   } catch {
@@ -93,15 +98,32 @@ export function buildSessionCookie(
   return parts.join('; ');
 }
 
-export function clearSessionCookie(request: Request): string {
-  const secure = isHttpsRequest(request);
-  const parts = [`${SESSION_COOKIE_NAME}=`, 'Path=/', 'HttpOnly', 'Max-Age=0'];
-  if (secure) {
-    parts.push('Secure', 'SameSite=None', 'Partitioned');
-  } else {
-    parts.push('SameSite=Lax');
+export function clearSessionCookies(request: Request): string[] {
+  const base = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  if (isHttpsRequest(request)) {
+    return [
+      `${base}; Secure; SameSite=None; Partitioned`,
+      `${base}; Secure; SameSite=None`,
+    ];
   }
-  return parts.join('; ');
+  return [`${base}; SameSite=Lax`];
+}
+
+export function clearSessionCookie(request: Request): string {
+  return clearSessionCookies(request)[0];
+}
+
+export function appendClearSessionCookies(response: Response, request: Request): Response {
+  const headers = new Headers(response.headers);
+  headers.delete('Set-Cookie');
+  for (const cookie of clearSessionCookies(request)) {
+    headers.append('Set-Cookie', cookie);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 function parseCookies(cookieHeader: string | null): Record<string, string> {
@@ -137,6 +159,52 @@ export function extractSessionToken(request: Request): {
   return { token: '', source: 'none' };
 }
 
+export function extractAllSessionTokens(request: Request): {
+  tokens: string[];
+  source: 'bearer' | 'cookie' | 'both' | 'none';
+} {
+  const tokens: string[] = [];
+  let hasBearer = false;
+  let hasCookie = false;
+
+  const authHeader = request.headers.get('Authorization') || '';
+  if (authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (token) {
+      hasBearer = true;
+      tokens.push(token);
+    }
+  }
+  const cookies = parseCookies(request.headers.get('Cookie'));
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  if (cookieToken) {
+    hasCookie = true;
+    if (!tokens.includes(cookieToken)) {
+      tokens.push(cookieToken);
+    }
+  }
+  const source =
+    hasBearer && hasCookie ? 'both' : hasBearer ? 'bearer' : hasCookie ? 'cookie' : 'none';
+  return { tokens, source };
+}
+
+function isOriginAllowed(origin: string, request: Request, env: Env): boolean {
+  try {
+    const originUrl = new URL(origin);
+    const reqUrl = new URL(request.url);
+    if (origin === reqUrl.origin) return true;
+    if (env.APP_ORIGIN && origin === env.APP_ORIGIN) return true;
+    const forwardedHost = request.headers.get('X-Forwarded-Host')?.split(',')[0]?.trim();
+    if (forwardedHost && originUrl.host === forwardedHost) {
+      const expectedProto = isHttpsRequest(request) ? 'https:' : 'http:';
+      return originUrl.protocol === expectedProto;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export function isCsrfValid(request: Request, env: Env): boolean {
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
@@ -148,23 +216,11 @@ export function isCsrfValid(request: Request, env: Env): boolean {
   const origin = request.headers.get('Origin');
   if (requestedWith === 'BM-Car-Rental') {
     if (!origin) return true;
-    try {
-      const reqUrl = new URL(request.url);
-      if (origin === reqUrl.origin) return true;
-      if (env.APP_ORIGIN && origin === env.APP_ORIGIN) return true;
-    } catch {
-      return false;
-    }
-    return false;
+    return isOriginAllowed(origin, request, env);
   }
 
   if (!origin) return false;
-  try {
-    const reqUrl = new URL(request.url);
-    return origin === reqUrl.origin || (Boolean(env.APP_ORIGIN) && origin === env.APP_ORIGIN);
-  } catch {
-    return false;
-  }
+  return isOriginAllowed(origin, request, env);
 }
 
 export async function createStaffSession(
@@ -199,11 +255,21 @@ export async function createStaffSession(
   };
 }
 
-export async function revokeCurrentSession(request: Request, env: Env): Promise<void> {
-  const { token } = extractSessionToken(request);
-  if (!token) return;
-  const tokenHash = await sha256Hex(token);
-  await env.DB.prepare('DELETE FROM staff_sessions WHERE token_hash = ?').bind(tokenHash).run();
+export async function revokeCurrentSession(request: Request, env: Env): Promise<number> {
+  const { tokens } = extractAllSessionTokens(request);
+  if (tokens.length === 0) return 0;
+  const nowIso = new Date().toISOString();
+  let revokedCount = 0;
+  for (const token of tokens) {
+    const tokenHash = await sha256Hex(token);
+    const result = await env.DB.prepare(
+      'UPDATE staff_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL'
+    )
+      .bind(nowIso, tokenHash)
+      .run();
+    revokedCount += Number(result.meta?.changes || 0);
+  }
+  return revokedCount;
 }
 
 export async function getAuthenticatedStaff(

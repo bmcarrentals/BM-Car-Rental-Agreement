@@ -52,7 +52,7 @@ export function SelectWithOther({
             onChange(picked);
           }
         }}
-        className="w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal transition-colors"
+        className="w-full min-w-0 max-w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal transition-colors"
       >
         <option value="">{placeholder}</option>
         {options.map((opt) => (
@@ -69,7 +69,7 @@ export function SelectWithOther({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={otherPlaceholder || otherLabel}
-          className="w-full h-11 px-3.5 rounded-xl border border-bm-teal/60 bg-white text-sm text-bm-navy placeholder:text-bm-muted/65 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+          className="w-full min-w-0 max-w-full h-11 px-3.5 rounded-xl border border-bm-teal/60 bg-white text-base sm:text-sm text-bm-navy placeholder:text-bm-muted/65 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
         />
       )}
     </div>

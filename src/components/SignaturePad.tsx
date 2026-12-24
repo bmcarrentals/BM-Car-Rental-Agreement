@@ -77,7 +77,7 @@ export function SignaturePad({
     const renderValue = async () => {
       const rect = container.getBoundingClientRect();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const width = Math.max(240, Math.floor(rect.width));
+      const width = Math.max(180, Math.floor(rect.width));
       canvas.width = width * dpr;
       canvas.height = height * dpr;
       canvas.style.width = `${width}px`;

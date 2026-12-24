@@ -1,4 +1,4 @@
-import { clearSessionCookie, jsonResponse, requireStaff } from '../../../_lib/auth';
+import { appendClearSessionCookies, jsonResponse, requireStaff } from '../../../_lib/auth';
 import { buildSecurityNoticeEmail, sendEmail } from '../../../_lib/email';
 import {
   getOrInitAppSettings,
@@ -102,8 +102,8 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       .bind(pendingHash.hashHex, pendingHash.saltHex, pendingHash.iterations, now, auth.user.id)
       .run();
 
-    // Invalidate ALL previous login sessions & pending reset tokens
-    await revokeAllStaffSessions(context.env);
+    // Invalidate ALL previous login sessions & pending reset tokens for this account
+    await revokeAllStaffSessions(context.env, auth.user.id);
     await context.env.DB.prepare(
       `UPDATE password_reset_tokens SET invalidated_at = ? WHERE user_id = ? AND used_at IS NULL`
     )
@@ -137,10 +137,12 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       actorId: auth.user.id,
     });
 
-    return jsonResponse(
-      { ok: true, signedOut: true, message: 'Password updated successfully. Please sign in with your new password.' },
-      200,
-      { 'Set-Cookie': clearSessionCookie(context.request) }
+    return appendClearSessionCookies(
+      jsonResponse(
+        { ok: true, signedOut: true, message: 'Password updated successfully. Please sign in with your new password.' },
+        200
+      ),
+      context.request
     );
   } catch (err) {
     console.error('password confirm error:', err);

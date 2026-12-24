@@ -489,6 +489,18 @@ function setCookie(req: Request, res: Response, name: string, val: string, pathS
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+function clearCookie(req: Request, res: Response, name: string, pathStr: string) {
+  const base = `${name}=; Path=${pathStr}; HttpOnly; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  if (isSecureRequest(req)) {
+    res.setHeader('Set-Cookie', [
+      `${base}; Secure; SameSite=None; Partitioned`,
+      `${base}; Secure; SameSite=None`,
+    ]);
+  } else {
+    res.setHeader('Set-Cookie', `${base}; SameSite=Lax`);
+  }
+}
+
 function extractStaffToken(req: Request): { token: string; source: 'bearer' | 'cookie' | 'none' } {
   const auth = req.headers.authorization || '';
   if (auth.startsWith('Bearer ')) {
@@ -497,6 +509,20 @@ function extractStaffToken(req: Request): { token: string; source: 'bearer' | 'c
   }
   const c = parseCookies(req.headers.cookie);
   return c[SESSION_COOKIE_NAME] ? { token: c[SESSION_COOKIE_NAME], source: 'cookie' } : { token: '', source: 'none' };
+}
+
+function extractAllStaffTokens(req: Request): string[] {
+  const tokens: string[] = [];
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) {
+    const t = auth.slice(7).trim();
+    if (t) tokens.push(t);
+  }
+  const cookieToken = parseCookies(req.headers.cookie)[SESSION_COOKIE_NAME];
+  if (cookieToken && !tokens.includes(cookieToken)) {
+    tokens.push(cookieToken);
+  }
+  return tokens;
 }
 
 function extractCustomerToken(req: Request): string {
@@ -726,6 +752,8 @@ async function startServer() {
 
   app.use('/api', (_req, res, next) => {
     res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -826,25 +854,57 @@ async function startServer() {
   });
 
   app.post('/api/auth/logout', (req, res) => {
-    const store = readStore();
-    const { token } = extractStaffToken(req);
-    if (token) {
-      store.sessions = store.sessions.filter((s) => s.tokenHash !== sha256Hex(token));
-      writeStore(store);
+    if (!isCsrfValid(req)) {
+      res.status(403).json({ ok: false, error: 'Invalid request origin.' });
+      return;
     }
-    setCookie(req, res, SESSION_COOKIE_NAME, '', '/', 0);
-    res.json({ ok: true });
+    try {
+      const staff = getAuthenticatedStaff(req);
+      const store = readStore();
+      const tokens = extractAllStaffTokens(req);
+      const now = new Date().toISOString();
+      let revokedCount = 0;
+      if (tokens.length > 0) {
+        const hashes = new Set(tokens.map((t) => sha256Hex(t)));
+        for (const s of store.sessions) {
+          if (hashes.has(s.tokenHash) && !s.revokedAt) {
+            s.revokedAt = now;
+            revokedCount += 1;
+          }
+        }
+      }
+      if (staff) {
+        logAudit(store, req, { eventType: 'staff_logout', actorType: 'staff', actorId: staff.id, details: { revokedCount } });
+      }
+      writeStore(store);
+      clearCookie(req, res, SESSION_COOKIE_NAME, '/');
+      res.json({ ok: true, signedOut: true, revokedCount });
+    } catch (err) {
+      console.error('auth logout error:', err);
+      res.status(500).json({ ok: false, error: 'Could not complete sign out on the server. Please try again.' });
+    }
   });
 
   app.post('/api/auth/logout-all', requireStaff, (req, res) => {
-    const store = readStore();
-    const now = new Date().toISOString();
-    for (const s of store.sessions) s.revokedAt = now;
-    const staff = (req as Request & { staffUser: { id: string } }).staffUser;
-    logAudit(store, req, { eventType: 'staff_logout_all_devices', actorType: 'staff', actorId: staff.id });
-    writeStore(store);
-    setCookie(req, res, SESSION_COOKIE_NAME, '', '/', 0);
-    res.json({ ok: true });
+    try {
+      const store = readStore();
+      const now = new Date().toISOString();
+      const staff = (req as Request & { staffUser: { id: string } }).staffUser;
+      let revokedCount = 0;
+      for (const s of store.sessions) {
+        if (s.userId === staff.id && !s.revokedAt) {
+          s.revokedAt = now;
+          revokedCount += 1;
+        }
+      }
+      logAudit(store, req, { eventType: 'staff_logout_all_devices', actorType: 'staff', actorId: staff.id, details: { revokedCount } });
+      writeStore(store);
+      clearCookie(req, res, SESSION_COOKIE_NAME, '/');
+      res.json({ ok: true, signedOut: true, revokedCount });
+    } catch (err) {
+      console.error('logout-all error:', err);
+      res.status(500).json({ ok: false, error: 'Could not sign out of all devices. Please try again.' });
+    }
   });
 
   app.post('/api/auth/forgot-password', async (req, res) => {
@@ -906,11 +966,13 @@ async function startServer() {
     user.passwordHash = h.hashHex; user.passwordSalt = h.saltHex; user.iterations = h.iterations; user.isTemporaryPassword = false; user.updatedAt = now;
     row.usedAt = now;
     for (const r of store.passwordResets) if (!r.usedAt && !r.invalidatedAt) r.invalidatedAt = now;
-    for (const s of store.sessions) s.revokedAt = now;
+    for (const s of store.sessions) {
+      if (s.userId === user.id && !s.revokedAt) s.revokedAt = now;
+    }
     store.settings.passwordChangedAt = now;
     logAudit(store, req, { eventType: 'password_reset_completed', actorType: 'staff', actorId: user.id });
     writeStore(store);
-    setCookie(req, res, SESSION_COOKIE_NAME, '', '/', 0);
+    clearCookie(req, res, SESSION_COOKIE_NAME, '/');
     res.json({ ok: true, message: 'Password reset successfully. Please sign in.' });
   });
 
@@ -1006,11 +1068,13 @@ async function startServer() {
     const now = new Date().toISOString();
     user.passwordHash = pending.hashHex; user.passwordSalt = pending.saltHex; user.iterations = pending.iterations; user.isTemporaryPassword = false; user.updatedAt = now;
     row.usedAt = now;
-    for (const s of store.sessions) s.revokedAt = now;
+    for (const s of store.sessions) {
+      if (s.userId === user.id && !s.revokedAt) s.revokedAt = now;
+    }
     store.settings.passwordChangedAt = now;
     logAudit(store, req, { eventType: 'password_changed', actorType: 'staff', actorId: user.id });
     writeStore(store);
-    setCookie(req, res, SESSION_COOKIE_NAME, '', '/', 0);
+    clearCookie(req, res, SESSION_COOKIE_NAME, '/');
     res.json({ ok: true, signedOut: true, message: 'Password updated successfully.' });
   });
 

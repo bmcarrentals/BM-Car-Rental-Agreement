@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  CheckCircle2,
   Eye,
   EyeOff,
   Globe,
@@ -28,6 +29,7 @@ interface StaffAuthGateProps {
   emailConfigured?: boolean;
   company?: CompanyBranding;
   initialError?: string;
+  initialNotice?: string;
 }
 
 export function StaffAuthGate({
@@ -38,6 +40,7 @@ export function StaffAuthGate({
   emailConfigured = true,
   company,
   initialError = '',
+  initialNotice = '',
 }: StaffAuthGateProps) {
   const isAr = lang === 'ar';
   const copy = t(lang);
@@ -48,7 +51,15 @@ export function StaffAuthGate({
   const [recoveryEmail, setRecoveryEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(initialError);
-  const [info, setInfo] = useState('');
+  const [info, setInfo] = useState(initialNotice);
+
+  useEffect(() => {
+    setError(initialError);
+  }, [initialError]);
+
+  useEffect(() => {
+    setInfo(initialNotice);
+  }, [initialNotice]);
 
   const brandName = isAr
     ? company?.nameAr || COMPANY_INFO.nameAr
@@ -104,17 +115,17 @@ export function StaffAuthGate({
   };
 
   return (
-    <div className="min-h-screen bg-bm-canvas flex flex-col">
-      <header className="h-14 bg-bm-navy text-white border-b border-white/10 px-4">
-        <div className="max-w-md mx-auto h-full flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+    <div className="min-h-dvh bg-bm-canvas flex flex-col">
+      <header className="min-h-14 bg-bm-navy text-white border-b border-white/10 px-3 sm:px-4 safe-top">
+        <div className="max-w-md mx-auto h-14 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <BmLogo variant="onDark" className="h-6 w-auto shrink-0" />
             <span className="font-bold text-sm truncate">{brandName}</span>
           </div>
           <button
             type="button"
             onClick={onToggleLang}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>{isAr ? 'EN' : 'العربية'}</span>
@@ -122,8 +133,8 @@ export function StaffAuthGate({
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-bm-border shadow-sm p-6 sm:p-8 space-y-6">
+      <main className="flex-1 flex items-center justify-center p-4 safe-bottom-lg">
+        <div className="w-full max-w-md bg-white rounded-2xl border border-bm-border shadow-sm p-5 sm:p-8 space-y-6">
           <div className="text-center space-y-3">
             <div className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-bm-field border border-bm-border/70">
               <BmLogo variant="brand" className="h-9 w-auto" />
@@ -177,7 +188,7 @@ export function StaffAuthGate({
                     }}
                     placeholder="••••••••••••"
                     dir="ltr"
-                    className="w-full h-12 ps-4 pe-12 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+                    className="w-full h-12 ps-4 pe-12 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
                     required
                   />
                   <button
@@ -195,6 +206,16 @@ export function StaffAuthGate({
                   </button>
                 </div>
               </div>
+
+              {info && !error && (
+                <div
+                  role="status"
+                  className="rounded-xl bg-bm-teal-tint border border-bm-teal-border px-3.5 py-2.5 text-sm text-bm-navy flex items-start gap-2"
+                >
+                  <CheckCircle2 className="w-4 h-4 text-bm-teal shrink-0 mt-0.5" />
+                  <span>{info}</span>
+                </div>
+              )}
 
               {error && (
                 <div
@@ -258,7 +279,7 @@ export function StaffAuthGate({
                   }}
                   placeholder="owner@bmrental.om"
                   dir="ltr"
-                  className="w-full h-12 px-4 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+                  className="w-full h-12 px-4 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
                   required
                 />
               </div>

@@ -16,6 +16,7 @@ import {
 import { t } from '../i18n/translations';
 import type { Language } from '../types/agreement';
 import {
+  ApiError,
   confirmPasswordChange,
   fetchAuditLogs,
   fetchSettings,
@@ -26,6 +27,7 @@ import {
   type AppSettings,
   type AuditLogEntry,
 } from '../utils/storage';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 type SettingsTab = 'account' | 'customer' | 'company' | 'audit';
 
@@ -33,9 +35,12 @@ interface SettingsModalProps {
   lang: Language;
   onClose: () => void;
   onSettingsChanged?: (settings: AppSettings) => void;
-  onSignOut: () => Promise<void>;
-  onForceLogin: (message: string) => void;
+  onSignOut: () => Promise<boolean>;
+  onForceLogin: (message: string, tone?: 'notice' | 'error') => void;
   onShowToast: (text: string, tone?: 'ok' | 'err') => void;
+  loggingOut?: boolean;
+  logoutError?: string;
+  onClearLogoutError?: () => void;
 }
 
 export function SettingsModal({
@@ -45,9 +50,24 @@ export function SettingsModal({
   onSignOut,
   onForceLogin,
   onShowToast,
+  loggingOut = false,
+  logoutError = '',
+  onClearLogoutError,
 }: SettingsModalProps) {
   const isAr = lang === 'ar';
   const copy = t(lang);
+
+  const [logoutAllBusy, setLogoutAllBusy] = useState(false);
+  const [localLogoutError, setLocalLogoutError] = useState('');
+  const anyLogoutBusy = loggingOut || logoutAllBusy;
+  const visibleLogoutError = localLogoutError || logoutError;
+
+  const safeClose = () => {
+    if (anyLogoutBusy) return;
+    onClose();
+  };
+
+  useBodyScrollLock(true, safeClose);
 
   const [tab, setTab] = useState<SettingsTab>('account');
   const [loading, setLoading] = useState(true);
@@ -115,6 +135,10 @@ export function SettingsModal({
       })
       .catch((err) => {
         if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          onForceLogin(copy.sessionExpired, 'error');
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Could not load settings.');
       })
       .finally(() => {
@@ -193,7 +217,7 @@ export function SettingsModal({
     setPwBusy(true);
     try {
       await confirmPasswordChange({ verificationId: pwVerificationId, code: pwCode.trim() });
-      onForceLogin(copy.passwordChangedSuccess);
+      onForceLogin(copy.passwordChangedSuccess, 'notice');
     } catch (err) {
       setPwError(err instanceof Error ? err.message : 'Could not change password.');
     } finally {
@@ -247,20 +271,37 @@ export function SettingsModal({
     }
   };
 
+  const handleLogoutCurrent = async () => {
+    if (anyLogoutBusy) return;
+    setLocalLogoutError('');
+    onClearLogoutError?.();
+    await onSignOut();
+  };
+
   const handleLogoutAll = async () => {
-    setSaving(true);
+    if (anyLogoutBusy) return;
+    setLogoutAllBusy(true);
+    setLocalLogoutError('');
+    onClearLogoutError?.();
     try {
       await logoutAllDevices();
-      onForceLogin(copy.logoutAllSuccess);
+      onForceLogin(copy.logoutAllSuccess, 'notice');
     } catch (err) {
-      onShowToast(err instanceof Error ? err.message : 'Could not sign out all devices.', 'err');
+      const msg =
+        err instanceof ApiError && err.status === 0
+          ? copy.logoutAllNetworkError
+          : err instanceof Error && err.message
+            ? err.message
+            : copy.logoutAllFailed;
+      setLocalLogoutError(msg);
+      onShowToast(msg, 'err');
     } finally {
-      setSaving(false);
+      setLogoutAllBusy(false);
     }
   };
 
   const inputCls =
-    'w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal';
+    'w-full min-w-0 max-w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal';
 
   const formatEvent = (type: string) => {
     const map: Record<string, string> = {
@@ -297,30 +338,38 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) safeClose();
+      }}
     >
-      <div className="w-full sm:max-w-2xl bg-white rounded-t-2xl sm:rounded-2xl border border-bm-border shadow-xl max-h-[92vh] flex flex-col overflow-hidden">
-        <div className="px-5 py-4 border-b border-bm-border flex items-center justify-between gap-3 shrink-0">
-          <h2 id="settings-modal-title" className="text-base font-bold text-bm-navy">
+      <div className="w-full sm:max-w-2xl bg-white rounded-t-2xl sm:rounded-2xl border-t sm:border border-bm-border shadow-xl max-h-[92dvh] flex flex-col overflow-hidden">
+        {/* Mobile bottom-sheet handle */}
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-slate-300" />
+        </div>
+        <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-bm-border flex items-center justify-between gap-3 shrink-0">
+          <h2 id="settings-modal-title" className="text-base font-bold text-bm-navy truncate">
             {copy.settingsTitle}
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={safeClose}
+            disabled={anyLogoutBusy}
             aria-label={copy.close}
-            className="w-9 h-9 rounded-lg flex items-center justify-center text-bm-muted hover:text-bm-navy hover:bg-bm-field cursor-pointer"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-bm-muted hover:text-bm-navy hover:bg-bm-field disabled:opacity-40 cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="px-4 py-2.5 border-b border-bm-border bg-bm-field/50 flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <div className="px-3 sm:px-4 py-2 border-b border-bm-border bg-bm-field/50 flex items-center gap-1.5 overflow-x-auto touch-scroll-x shrink-0">
           {tabs.map((item) => (
             <button
               key={item.key}
               type="button"
               onClick={() => setTab(item.key)}
-              className={`px-3 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 tab === item.key
                   ? 'bg-white text-bm-navy shadow-xs border border-bm-border/80'
                   : 'text-bm-muted hover:text-bm-navy'
@@ -332,7 +381,7 @@ export function SettingsModal({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-6 safe-bottom-lg">
           {loading ? (
             <div className="py-12 text-center">
               <Loader2 className="w-6 h-6 animate-spin text-bm-teal mx-auto" />
@@ -396,7 +445,7 @@ export function SettingsModal({
                               {recMaskedEmail}
                             </span>
                           </p>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                             <input
                               type="text"
                               inputMode="numeric"
@@ -405,31 +454,33 @@ export function SettingsModal({
                               onChange={(e) => setRecCode(e.target.value.replace(/\D/g, ''))}
                               placeholder="000000"
                               dir="ltr"
-                              className={`${inputCls} font-mono tracking-widest text-center max-w-[160px]`}
+                              className={`${inputCls} font-mono tracking-widest text-center sm:max-w-[160px]`}
                               required
                             />
-                            <button
-                              type="submit"
-                              disabled={recBusy || recCode.length < 6}
-                              className="h-11 px-4 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
-                            >
-                              {recBusy
-                                ? '...'
-                                : recStep === 'verify_old'
-                                  ? copy.sendNewEmailCode
-                                  : copy.confirmNewRecovery}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRecStep('idle');
-                                setRecCode('');
-                                setRecError('');
-                              }}
-                              className="text-xs text-bm-muted hover:text-bm-navy px-2 cursor-pointer"
-                            >
-                              {copy.cancel}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="submit"
+                                disabled={recBusy || recCode.length < 6}
+                                className="flex-1 sm:flex-none h-11 px-4 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
+                              >
+                                {recBusy
+                                  ? '...'
+                                  : recStep === 'verify_old'
+                                    ? copy.sendNewEmailCode
+                                    : copy.confirmNewRecovery}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRecStep('idle');
+                                  setRecCode('');
+                                  setRecError('');
+                                }}
+                                className="h-11 px-3 rounded-xl text-xs font-semibold text-bm-muted hover:text-bm-navy hover:bg-white/70 cursor-pointer shrink-0"
+                              >
+                                {copy.cancel}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       )}
@@ -488,7 +539,7 @@ export function SettingsModal({
                         <button
                           type="submit"
                           disabled={pwBusy || !settings?.emailConfigured}
-                          className="h-11 px-4 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                          className="w-full sm:w-auto h-11 px-4 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                         >
                           {pwBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                           <span>{copy.sendVerificationCode}</span>
@@ -499,7 +550,7 @@ export function SettingsModal({
                         <p className="text-xs text-bm-navy font-medium">
                           {pwInfo || `${copy.codeSentTo} ${pwMaskedEmail}`}
                         </p>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                           <input
                             type="text"
                             inputMode="numeric"
@@ -508,28 +559,30 @@ export function SettingsModal({
                             onChange={(e) => setPwCode(e.target.value.replace(/\D/g, ''))}
                             placeholder={copy.verificationCode}
                             dir="ltr"
-                            className={`${inputCls} font-mono tracking-widest text-center max-w-[180px]`}
+                            className={`${inputCls} font-mono tracking-widest text-center sm:max-w-[180px]`}
                             required
                           />
-                          <button
-                            type="submit"
-                            disabled={pwBusy || pwCode.length < 6}
-                            className="h-11 px-4 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
-                          >
-                            {pwBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                            <span>{copy.confirmChangePassword}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPwVerificationId('');
-                              setPwCode('');
-                              setPwError('');
-                            }}
-                            className="text-xs text-bm-muted hover:text-bm-navy px-2 cursor-pointer"
-                          >
-                            {copy.cancel}
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="submit"
+                              disabled={pwBusy || pwCode.length < 6}
+                              className="flex-1 sm:flex-none h-11 px-4 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                            >
+                              {pwBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                              <span>{copy.confirmChangePassword}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPwVerificationId('');
+                                setPwCode('');
+                                setPwError('');
+                              }}
+                              className="h-11 px-3 rounded-xl text-xs font-semibold text-bm-muted hover:text-bm-navy hover:bg-white/70 cursor-pointer shrink-0"
+                            >
+                              {copy.cancel}
+                            </button>
+                          </div>
                         </div>
                         {pwError && <p className="text-xs text-red-700">{pwError}</p>}
                       </form>
@@ -566,23 +619,44 @@ export function SettingsModal({
                       </button>
                     </div>
 
+                    {visibleLogoutError && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-xs sm:text-sm text-red-800 flex items-start gap-2"
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="break-words">{visibleLogoutError}</span>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
                       <button
                         type="button"
-                        onClick={onSignOut}
-                        className="h-11 px-4 rounded-xl border border-bm-border bg-white hover:border-bm-navy text-bm-navy text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        disabled={anyLogoutBusy}
+                        aria-busy={loggingOut}
+                        onClick={() => void handleLogoutCurrent()}
+                        className="h-11 px-4 rounded-xl border border-bm-border bg-white hover:border-bm-navy text-bm-navy text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                       >
-                        <LogOut className="w-4 h-4" />
-                        <span>{copy.logoutThisDevice}</span>
+                        {loggingOut ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <LogOut className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{loggingOut ? copy.loggingOut : copy.logoutThisDevice}</span>
                       </button>
                       <button
                         type="button"
-                        disabled={saving}
-                        onClick={handleLogoutAll}
-                        className="h-11 px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                        disabled={anyLogoutBusy}
+                        aria-busy={logoutAllBusy}
+                        onClick={() => void handleLogoutAll()}
+                        className="h-11 px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                       >
-                        <Smartphone className="w-4 h-4" />
-                        <span>{copy.logoutAllDevices}</span>
+                        {logoutAllBusy ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <Smartphone className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{logoutAllBusy ? copy.loggingOutAll : copy.logoutAllDevices}</span>
                       </button>
                     </div>
                   </section>
@@ -643,7 +717,7 @@ export function SettingsModal({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                    className="w-full sm:w-auto h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                   >
                     {saving && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>{copy.saveSettings}</span>
@@ -732,7 +806,7 @@ export function SettingsModal({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                    className="w-full sm:w-auto h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                   >
                     {saving && <Loader2 className="w-4 h-4 animate-spin" />}
                     <span>{copy.saveSettings}</span>
@@ -772,10 +846,10 @@ export function SettingsModal({
                       {logs.map((entry) => (
                         <div
                           key={entry.id}
-                          className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                          className="px-3.5 py-2.5 flex flex-col min-[420px]:flex-row min-[420px]:items-center justify-between gap-1 min-[420px]:gap-3 text-xs"
                         >
                           <div className="min-w-0">
-                            <div className="font-semibold text-bm-navy truncate">
+                            <div className="font-semibold text-bm-navy break-words">
                               {formatEvent(entry.eventType)}
                               {typeof entry.details?.agreementNumber === 'string' && (
                                 <span className="ms-1.5 font-mono text-bm-teal">
@@ -783,7 +857,7 @@ export function SettingsModal({
                                 </span>
                               )}
                             </div>
-                            <div className="text-bm-muted text-[11px] flex items-center gap-2 mt-0.5">
+                            <div className="text-bm-muted text-[11px] flex flex-wrap items-center gap-2 mt-0.5">
                               <span>{entry.actorType}</span>
                               {entry.ipHint && (
                                 <span className="font-mono">{entry.ipHint}</span>

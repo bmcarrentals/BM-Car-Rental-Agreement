@@ -2,18 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  Eye,
   FileWarning,
   Globe,
   Loader2,
   Lock,
   LogOut,
+  Maximize2,
   Phone,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { BmLogo } from './BmLogo';
 import { ContractDocument } from './ContractDocument';
+import { PdfPreviewModal } from './PdfPreviewModal';
 import { ProtectedImage } from './ProtectedImage';
+import { ScaledContractPreview } from './ScaledContractPreview';
 import { SignaturePad } from './SignaturePad';
 import { VehicleDamageDiagram } from './VehicleDamageDiagram';
 import { ARABIC_TERMS, COMPANY_INFO, ENGLISH_TERMS } from '../data/contractTerms';
@@ -65,6 +69,8 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
   const [leftDoc, setLeftDoc] = useState<LeftDocOption>('none');
   const [agreedTerms, setAgreedTerms] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
+  const [showContractPreview, setShowContractPreview] = useState(false);
+  const [fullScreenPreview, setFullScreenPreview] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
@@ -317,18 +323,18 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
   const totals = agreement ? computeAgreementTotals(agreement) : null;
 
   return (
-    <div className="min-h-screen bg-bm-canvas pb-12">
-      <header className="no-print bg-bm-navy text-white px-4 py-3.5 sticky top-0 z-20 shadow-sm">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <BmLogo variant="onDark" className="h-7 w-auto shrink-0" />
-            <span className="font-bold text-sm truncate">{brandName}</span>
+    <div className="min-h-dvh bg-bm-canvas pb-12 safe-bottom-lg">
+      <header className="no-print bg-bm-navy text-white px-3 sm:px-4 safe-top sticky top-0 z-20 shadow-sm">
+        <div className="max-w-2xl mx-auto h-14 flex items-center justify-between gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+            <BmLogo variant="onDark" className="h-6 sm:h-7 w-auto shrink-0" />
+            <span className="font-bold text-[13px] sm:text-sm truncate">{brandName}</span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setLang(isAr ? 'en' : 'ar')}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Globe className="w-3.5 h-3.5" />
               <span>{isAr ? 'EN' : 'العربية'}</span>
@@ -339,7 +345,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                 onClick={handleSignOut}
                 title={isAr ? 'تسجيل الخروج' : 'Sign Out'}
                 aria-label={isAr ? 'تسجيل الخروج' : 'Sign Out'}
-                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -348,7 +354,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
         </div>
       </header>
 
-      <main className="no-print max-w-2xl mx-auto px-4 pt-6 sm:pt-8">
+      <main className="no-print max-w-2xl mx-auto px-3 sm:px-4 pt-5 sm:pt-8">
         {stage === 'checking' && (
           <div className="bg-white rounded-2xl border border-bm-border p-10 text-center space-y-3">
             <Loader2 className="w-7 h-7 animate-spin text-bm-teal mx-auto" />
@@ -385,7 +391,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
         )}
 
         {stage === 'code_gate' && (
-          <div className="max-w-md mx-auto bg-white rounded-2xl border border-bm-border shadow-sm p-6 sm:p-8 space-y-6">
+          <div className="max-w-md mx-auto bg-white rounded-2xl border border-bm-border shadow-sm p-5 sm:p-8 space-y-6">
             <div className="text-center space-y-3">
               <div className="inline-flex items-center justify-center px-4 py-2.5 rounded-2xl bg-bm-field border border-bm-border/70">
                 <BmLogo variant="brand" className="h-9 w-auto" />
@@ -407,7 +413,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
             </div>
 
             <form onSubmit={handleVerifySubmit} className="space-y-5">
-              <div className="flex items-center justify-center gap-3" dir="ltr">
+              <div className="flex items-center justify-center gap-2 min-[360px]:gap-3" dir="ltr">
                 {digits.map((digit, index) => (
                   <input
                     key={index}
@@ -423,7 +429,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                     onChange={(e) => setDigitAt(index, e.target.value)}
                     onKeyDown={(e) => handleDigitKeyDown(index, e)}
                     aria-label={isAr ? `الرقم ${index + 1}` : `Digit ${index + 1} of 4`}
-                    className="w-14 h-16 sm:w-16 sm:h-18 rounded-2xl border-2 border-bm-border bg-bm-canvas text-center font-mono text-3xl font-bold text-bm-navy focus:outline-none focus:border-bm-teal focus:bg-white focus:ring-4 focus:ring-bm-teal/15 transition-all"
+                    className="w-12 h-14 min-[360px]:w-14 min-[360px]:h-16 sm:w-16 sm:h-18 rounded-2xl border-2 border-bm-border bg-bm-canvas text-center font-mono text-2xl sm:text-3xl font-bold text-bm-navy focus:outline-none focus:border-bm-teal focus:bg-white focus:ring-4 focus:ring-bm-teal/15 transition-all"
                   />
                 ))}
               </div>
@@ -553,24 +559,24 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-3 border-t border-bm-border/70 text-sm">
-                <div>
+              <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3 pt-3 border-t border-bm-border/70 text-sm">
+                <div className="min-w-0">
                   <div className="text-xs text-bm-muted">{isAr ? 'المستأجر' : 'Customer'}</div>
-                  <div className="font-semibold text-bm-navy">{agreement.renterName || '—'}</div>
+                  <div className="font-semibold text-bm-navy break-words">{agreement.renterName || '—'}</div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs text-bm-muted">{isAr ? 'السيارة' : 'Vehicle'}</div>
-                  <div className="font-semibold text-bm-navy">
+                  <div className="font-semibold text-bm-navy break-words">
                     {agreement.typeOfVehicle || '—'} ({agreement.plateNumber || '—'})
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs text-bm-muted">{isAr ? 'فترة التأجير' : 'Rental Period'}</div>
-                  <div className="font-mono text-xs font-medium text-bm-navy tabular-nums">
+                  <div className="font-mono text-xs font-medium text-bm-navy tabular-nums break-words">
                     {formatDisplayDate(agreement.fromDate)} → {formatDisplayDate(agreement.toDate)}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-xs text-bm-muted">{isAr ? 'الإجمالي' : 'Total Amount'}</div>
                   <div className="font-mono font-bold text-bm-teal tabular-nums">
                     {totals ? `${formatOmr(totals.grandTotalOmr)} OMR` : '—'}
@@ -580,7 +586,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
             </div>
 
             {agreement.damageMarkers.length > 0 && (
-              <div className="bg-white rounded-2xl border border-bm-border p-5 space-y-2">
+              <div className="bg-white rounded-2xl border border-bm-border p-4 sm:p-5 space-y-2 overflow-hidden">
                 <h3 className="text-sm font-bold text-bm-navy">
                   {isAr ? 'حالة المركبة الموثقة' : 'Recorded Vehicle Inspection'}
                 </h3>
@@ -588,7 +594,42 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
               </div>
             )}
 
-            <div className="bg-white rounded-2xl border border-bm-border p-5 space-y-4">
+            {/* Collapsible Responsive 4-Page Contract Preview */}
+            <div className="bg-white rounded-2xl border border-bm-border p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowContractPreview((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-bm-teal hover:underline cursor-pointer"
+                >
+                  <Eye className="w-4 h-4 shrink-0" />
+                  <span>
+                    {showContractPreview
+                      ? isAr
+                        ? 'إخفاء معاينة العقد الكامل'
+                        : 'Hide Full Contract Preview'
+                      : isAr
+                        ? 'معاينة العقد الكامل (٤ صفحات)'
+                        : 'Preview Full Contract (4 Pages)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFullScreenPreview(true)}
+                  className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-bm-border bg-bm-canvas text-xs font-semibold text-bm-navy hover:border-bm-teal hover:text-bm-teal cursor-pointer shrink-0"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'ملء الشاشة' : 'Full Screen'}</span>
+                </button>
+              </div>
+              {showContractPreview && (
+                <div className="pt-2 border-t border-bm-border/70">
+                  <ScaledContractPreview agreement={agreement} />
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-bm-border p-4 sm:p-5 space-y-4">
               <div>
                 <button
                   type="button"
@@ -622,7 +663,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                       type="text"
                       value={hirerName}
                       onChange={(e) => setHirerName(e.target.value)}
-                      className="w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+                      className="w-full min-w-0 h-11 px-3.5 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
                       required
                     />
                   </div>
@@ -693,26 +734,26 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
         )}
       </main>
 
-      {/* Offscreen A4 capture for verified customer PDF download */}
+      {/* Offscreen A4 capture sandbox for verified customer PDF download (isolated from layout width) */}
       {stage === 'verified' && agreement && (
         <>
-          <div
-            aria-hidden="true"
-            style={{
-              position: 'fixed',
-              left: '-12000px',
-              top: 0,
-              width: '794px',
-              pointerEvents: 'none',
-              opacity: 1,
-              zIndex: -1,
-            }}
-          >
-            <ContractDocument agreement={agreement} pageRefs={captureRefs} captureMode />
+          <div aria-hidden="true" className="pdf-capture-sandbox">
+            <div className="pdf-capture-canvas">
+              <ContractDocument agreement={agreement} pageRefs={captureRefs} captureMode />
+            </div>
           </div>
           <div className="print-only-root hidden">
             <ContractDocument agreement={agreement} captureMode />
           </div>
+          {fullScreenPreview && (
+            <PdfPreviewModal
+              agreement={agreement}
+              lang={lang}
+              onClose={() => setFullScreenPreview(false)}
+              onDownloadPdf={handleDownloadPdf}
+              exportingPdf={exportingPdf}
+            />
+          )}
         </>
       )}
     </div>

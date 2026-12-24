@@ -141,11 +141,11 @@ export function AgreementsHistory({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={copy.searchPlaceholder}
-            className="w-full h-11 ps-10 pe-4 rounded-xl bg-white border border-bm-border text-sm text-bm-navy placeholder:text-bm-muted/70 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+            className="w-full min-w-0 h-11 ps-10 pe-4 rounded-xl bg-white border border-bm-border text-base sm:text-sm text-bm-navy placeholder:text-bm-muted/70 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-xl overflow-x-auto touch-scroll-x max-w-full">
           {(
             [
               { key: 'all', label: copy.allFilter },
@@ -210,11 +210,11 @@ export function AgreementsHistory({
                     }}
                     className="flex-1 min-w-0 cursor-pointer space-y-1.5"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono tabular-nums text-xs font-semibold text-bm-teal">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-mono tabular-nums text-xs font-semibold text-bm-teal shrink-0">
                         #{item.agreementNumber}
                       </span>
-                      <h3 className="text-base font-bold text-bm-navy truncate">
+                      <h3 className="text-base font-bold text-bm-navy break-words min-w-0">
                         {item.renterName || (isAr ? 'عميل جديد' : 'Unnamed Renter')}
                       </h3>
                       <span
@@ -296,7 +296,7 @@ export function AgreementsHistory({
                     )}
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 lg:shrink-0">
                     <button
                       type="button"
                       onClick={() => onOpen(item)}

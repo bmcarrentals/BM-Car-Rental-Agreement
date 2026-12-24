@@ -105,10 +105,10 @@ export function PasswordResetView({ token }: PasswordResetViewProps) {
   };
 
   return (
-    <div className="min-h-screen bg-bm-canvas flex flex-col">
-      <header className="h-14 bg-bm-navy text-white border-b border-white/10 px-4">
-        <div className="max-w-md mx-auto h-full flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+    <div className="min-h-dvh bg-bm-canvas flex flex-col">
+      <header className="min-h-14 bg-bm-navy text-white border-b border-white/10 px-3 sm:px-4 safe-top">
+        <div className="max-w-md mx-auto h-14 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             <BmLogo variant="onDark" className="h-6 w-auto shrink-0" />
             <span className="font-bold text-sm truncate">
               {isAr ? COMPANY_INFO.nameAr : copy.appName}
@@ -117,7 +117,7 @@ export function PasswordResetView({ token }: PasswordResetViewProps) {
           <button
             type="button"
             onClick={() => setLang(isAr ? 'en' : 'ar')}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer shrink-0"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 sm:px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
             <Globe className="w-3.5 h-3.5" />
             <span>{isAr ? 'EN' : 'العربية'}</span>
@@ -125,8 +125,8 @@ export function PasswordResetView({ token }: PasswordResetViewProps) {
         </div>
       </header>
 
-      <main className="flex-1 flex items-center justify-center p-4">
-        <div className="w-full max-w-md bg-white rounded-2xl border border-bm-border shadow-sm p-6 sm:p-8 space-y-5">
+      <main className="flex-1 flex items-center justify-center p-4 safe-bottom-lg">
+        <div className="w-full max-w-md bg-white rounded-2xl border border-bm-border shadow-sm p-5 sm:p-8 space-y-5">
           {checking ? (
             <div className="py-8 text-center space-y-3">
               <Loader2 className="w-7 h-7 animate-spin text-bm-teal mx-auto" />
@@ -179,7 +179,7 @@ export function PasswordResetView({ token }: PasswordResetViewProps) {
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       dir="ltr"
-                      className="w-full h-12 ps-4 pe-12 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+                      className="w-full h-12 ps-4 pe-12 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
                       required
                     />
                     <button
@@ -203,7 +203,7 @@ export function PasswordResetView({ token }: PasswordResetViewProps) {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     dir="ltr"
-                    className="w-full h-12 px-4 rounded-xl border border-bm-border bg-white text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
+                    className="w-full h-12 px-4 rounded-xl border border-bm-border bg-white text-base sm:text-sm text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal"
                     required
                   />
                 </div>

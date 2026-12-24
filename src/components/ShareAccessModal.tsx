@@ -14,6 +14,7 @@ import {
 import { COMPANY_INFO } from '../data/contractTerms';
 import { t } from '../i18n/translations';
 import type { Language, RentalAgreement } from '../types/agreement';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 export interface ActiveShareData {
   agreement: RentalAgreement;
@@ -43,6 +44,7 @@ export function ShareAccessModal({
 }: ShareAccessModalProps) {
   const isAr = lang === 'ar';
   const copy = t(lang);
+  useBodyScrollLock(true, onClose);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -122,9 +124,15 @@ export function ShareAccessModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="share-access-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl border border-bm-border shadow-xl max-h-[92vh] overflow-y-auto">
-        <div className="sticky top-0 bg-white border-b border-bm-border px-5 py-4 flex items-center justify-between gap-3 z-10">
+      <div className="w-full sm:max-w-lg bg-white rounded-t-2xl sm:rounded-2xl border-t sm:border border-bm-border shadow-xl max-h-[92dvh] flex flex-col overflow-hidden">
+        <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0" aria-hidden="true">
+          <span className="w-10 h-1 rounded-full bg-slate-300" />
+        </div>
+        <div className="shrink-0 bg-white border-b border-bm-border px-4 sm:px-5 py-3 sm:py-4 flex items-center justify-between gap-3 z-10">
           <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="w-5 h-5 text-bm-teal shrink-0" />
             <h2 id="share-access-title" className="text-base font-bold text-bm-navy truncate">
@@ -141,7 +149,7 @@ export function ShareAccessModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5 safe-bottom-lg">
           {/* Meta summary */}
           <div className="rounded-xl bg-bm-field border border-bm-border p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="space-y-0.5 min-w-0">
@@ -171,18 +179,18 @@ export function ShareAccessModal({
             <label className="text-xs font-semibold text-bm-navy uppercase tracking-wide block">
               {copy.secureLinkLabel}
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col min-[380px]:flex-row items-stretch min-[380px]:items-center gap-2">
               <input
                 type="text"
                 readOnly
                 value={url}
                 dir="ltr"
-                className="flex-1 min-w-0 h-11 px-3 rounded-xl border border-bm-border bg-bm-canvas text-xs font-mono text-bm-navy focus:outline-none"
+                className="flex-1 min-w-0 h-11 px-3 rounded-xl border border-bm-border bg-bm-canvas text-base sm:text-xs font-mono text-bm-navy focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => handleCopy(url, 'link')}
-                className="h-11 px-3.5 rounded-xl bg-bm-navy hover:bg-bm-navy-soft text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-11 px-3.5 rounded-xl bg-bm-navy hover:bg-bm-navy-soft text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedLink ? copy.linkCopied : copy.copyAgreementLink}</span>
@@ -217,10 +225,10 @@ export function ShareAccessModal({
               <KeyRound className="w-3.5 h-3.5 text-bm-teal" />
               <span>{copy.accessCodeLabel}</span>
             </label>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col min-[360px]:flex-row items-stretch min-[360px]:items-center gap-2">
               <div
                 dir="ltr"
-                className="flex-1 h-14 rounded-xl border-2 border-bm-teal/40 bg-bm-teal-tint/40 flex items-center justify-center font-mono tabular-nums text-3xl font-bold tracking-[0.4em] text-bm-navy select-all"
+                className="flex-1 min-w-0 h-14 rounded-xl border-2 border-bm-teal/40 bg-bm-teal-tint/40 flex items-center justify-center font-mono tabular-nums text-2xl sm:text-3xl font-bold tracking-[0.25em] sm:tracking-[0.4em] text-bm-navy select-all"
               >
                 {accessCode || '••••'}
               </div>
@@ -228,7 +236,7 @@ export function ShareAccessModal({
                 type="button"
                 disabled={!accessCode}
                 onClick={() => handleCopy(accessCode, 'code')}
-                className="h-14 px-3.5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
+                className="h-12 min-[360px]:h-14 px-3.5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50 cursor-pointer"
               >
                 {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedCode ? copy.accessCodeCopied : copy.copyAccessCode}</span>
