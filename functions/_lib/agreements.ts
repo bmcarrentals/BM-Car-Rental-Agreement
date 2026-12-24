@@ -220,25 +220,6 @@ async function storeDataUrlInKV(
   return { assetId, url: getAssetProxyUrl(agreementId, assetId) };
 }
 
-async function deleteSignatureAssetsOfKind(
-  env: Env,
-  agreementId: string,
-  kind: SignatureKind
-): Promise<void> {
-  const existing = await env.DB.prepare(
-    'SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = ?'
-  )
-    .bind(agreementId, kind)
-    .all<{ id: string; kv_key: string }>();
-
-  for (const row of existing.results || []) {
-    await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run();
-    if (env.BM_KV && row.kv_key) {
-      await env.BM_KV.delete(row.kv_key).catch(() => undefined);
-    }
-  }
-}
-
 export async function deleteAllAgreementAssets(env: Env, agreementId: string): Promise<void> {
   const existing = await env.DB.prepare(
     'SELECT kv_key FROM agreement_assets WHERE agreement_id = ?'
@@ -280,9 +261,11 @@ export async function offloadBinaryFieldsToKV(
     if (val.startsWith('data:image/')) {
       const stored = await storeDataUrlInKV(env, agreementId, kind, val, kind, `${kind}.png`);
       if ('error' in stored) return stored;
-      // Only remove previous signature asset after the new immutable version is committed
+      // Only remove previous unreferenced signature assets after the new immutable version is committed
       const existingPrev = await env.DB.prepare(
-        'SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = ? AND id != ?'
+        `SELECT a.id, a.kv_key FROM agreement_assets a
+         WHERE a.agreement_id = ? AND a.kind = ? AND a.id != ?
+           AND NOT EXISTS (SELECT 1 FROM agreement_signatures s WHERE s.asset_id = a.id)`
       )
         .bind(agreementId, kind, stored.assetId)
         .all<{ id: string; kv_key: string }>();
@@ -292,7 +275,18 @@ export async function offloadBinaryFieldsToKV(
       }
       data[field] = stored.url;
     } else if (val === '') {
-      await deleteSignatureAssetsOfKind(env, agreementId, kind);
+      // Only remove signature assets that are not pinned by an audit record
+      const unreferenced = await env.DB.prepare(
+        `SELECT a.id, a.kv_key FROM agreement_assets a
+         WHERE a.agreement_id = ? AND a.kind = ?
+           AND NOT EXISTS (SELECT 1 FROM agreement_signatures s WHERE s.asset_id = a.id)`
+      )
+        .bind(agreementId, kind)
+        .all<{ id: string; kv_key: string }>();
+      for (const row of unreferenced.results || []) {
+        await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run();
+        await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
+      }
     } else if (!val.startsWith(`/api/agreements/${encodeURIComponent(agreementId)}/assets/`)) {
       data[field] = '';
     }
@@ -451,9 +445,11 @@ export async function saveRemoteSignatureToKV(
   );
   if ('error' in stored) return stored;
 
-  // Delete older hirer_signature versions only AFTER the new immutable version is stored
+  // Preserve older hirer_signature assets that are referenced in agreement_signatures audit history
   const older = await env.DB.prepare(
-    `SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = 'hirer_signature' AND id != ?`
+    `SELECT a.id, a.kv_key FROM agreement_assets a
+     WHERE a.agreement_id = ? AND a.kind = 'hirer_signature' AND a.id != ?
+       AND NOT EXISTS (SELECT 1 FROM agreement_signatures s WHERE s.asset_id = a.id)`
   )
     .bind(agreementId, stored.assetId)
     .all<{ id: string; kv_key: string }>();

@@ -20,6 +20,7 @@ import {
   type RentalAgreement,
 } from '../types/agreement';
 import { t } from '../i18n/translations';
+import { ProtectedImage } from './ProtectedImage';
 
 interface AgreementsHistoryProps {
   agreements: RentalAgreement[];
@@ -276,6 +277,23 @@ export function AgreementsHistory({
                         </span>
                       )}
                     </div>
+
+                    {item.hirerSignature && (
+                      <div className="pt-1 flex items-center gap-2">
+                        <div className="h-8 w-24 rounded-md border border-bm-border bg-white flex items-center justify-center px-1 overflow-hidden shrink-0">
+                          <ProtectedImage
+                            src={item.hirerSignature}
+                            alt={isAr ? 'توقيع المستأجر' : 'Customer signature'}
+                            className="max-h-full max-w-full object-contain"
+                            compact
+                            retryLabel={isAr ? 'إعادة' : 'Retry'}
+                          />
+                        </div>
+                        <span className="text-[11px] font-medium text-bm-muted">
+                          {isAr ? 'التوقيع محفوظ' : 'Signature on file'}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">

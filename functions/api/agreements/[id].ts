@@ -67,7 +67,24 @@ export const onRequestPatch = async (
       existingData = {};
     }
 
-    const merged = { ...existingData, ...patch, id: existing.id };
+    const merged: Record<string, unknown> = { ...existingData, ...patch, id: existing.id };
+    if (
+      typeof existingData.hirerSignature === 'string' &&
+      existingData.hirerSignature.length > 0 &&
+      (existing.status === 'signed' || existing.status === 'returned' || Boolean(existing.signed_at)) &&
+      patch.hirerSignature === '' &&
+      patch.clearHirerSignature !== true
+    ) {
+      merged.hirerSignature = existingData.hirerSignature;
+      if (!merged.signedAt && existing.signed_at) {
+        merged.signedAt = existing.signed_at;
+      }
+      if (merged.status === 'draft' || merged.status === 'awaiting_signature') {
+        merged.status = existing.status;
+      }
+    }
+    delete merged.clearHirerSignature;
+
     const offloaded = await offloadBinaryFieldsToKV(context.env, existing.id, merged);
     if ('error' in offloaded) {
       return jsonResponse({ error: offloaded.error }, offloaded.status || 400);

@@ -1059,7 +1059,22 @@ async function startServer() {
     const id = existing ? existing.id : incomingId || generateId('agr');
     const now = new Date().toISOString();
 
-    const off = offloadBinaryFields(store, id, { ...(existing?.data || {}), ...body, id });
+    const merged: Record<string, unknown> = { ...(existing?.data || {}), ...body, id };
+    if (
+      existing &&
+      typeof existing.data.hirerSignature === 'string' &&
+      existing.data.hirerSignature.length > 0 &&
+      (existing.status === 'signed' || existing.status === 'returned' || Boolean(existing.signedAt)) &&
+      body.hirerSignature === '' &&
+      body.clearHirerSignature !== true
+    ) {
+      merged.hirerSignature = existing.data.hirerSignature;
+      if (!merged.signedAt && existing.signedAt) merged.signedAt = existing.signedAt;
+      if (merged.status === 'draft' || merged.status === 'awaiting_signature') merged.status = existing.status;
+    }
+    delete merged.clearHirerSignature;
+
+    const off = offloadBinaryFields(store, id, merged);
     if ('error' in off) { res.status(400).json({ error: off.error }); return; }
 
     const data = off.data;

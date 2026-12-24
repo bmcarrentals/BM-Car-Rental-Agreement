@@ -1,4 +1,5 @@
 import type { RentalAgreement } from '../types/agreement';
+import { clearProtectedImageCache } from './protectedImage';
 
 const LOCAL_DRAFT_KEY = 'bm_car_rental_draft_v1';
 
@@ -229,6 +230,7 @@ export async function logoutStaff(): Promise<void> {
     await apiFetch('/api/auth/logout', { method: 'POST' });
   } finally {
     setSessionBearerToken(null);
+    clearProtectedImageCache();
   }
 }
 
@@ -239,6 +241,7 @@ export async function logoutAllDevices(): Promise<void> {
     throw new ApiError(String(data.error || 'Could not sign out of all devices.'), res.status);
   }
   setSessionBearerToken(null);
+  clearProtectedImageCache();
 }
 
 export async function requestPasswordReset(email: string): Promise<string> {
@@ -377,6 +380,18 @@ export async function fetchAgreements(): Promise<RentalAgreement[]> {
     throw new ApiError(String(data.error || 'Failed to load agreements from server.'), res.status);
   }
   return Array.isArray(data.agreements) ? (data.agreements as RentalAgreement[]) : [];
+}
+
+export async function fetchAgreementById(id: string): Promise<RentalAgreement> {
+  const res = await apiFetch(`/api/agreements/${encodeURIComponent(id)}`);
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(String(data.error || 'Failed to load agreement from server.'), res.status);
+  }
+  if (!data.agreement || typeof data.agreement !== 'object') {
+    throw new ApiError('Unexpected empty response from server.', 500);
+  }
+  return data.agreement as RentalAgreement;
 }
 
 export async function saveAgreementRecord(agreement: RentalAgreement): Promise<RentalAgreement> {
@@ -529,5 +544,6 @@ export async function logoutCustomer(): Promise<void> {
     await customerFetch('/api/customer/logout', { method: 'POST' });
   } finally {
     setCustomerBearerToken(null);
+    clearProtectedImageCache();
   }
 }

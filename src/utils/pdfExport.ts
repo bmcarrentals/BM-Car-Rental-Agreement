@@ -1,55 +1,171 @@
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import { getAuthHeaders, getCustomerAuthHeaders } from './storage';
+import {
+  ensureImageDecoded,
+  fetchProtectedImageDataUrl,
+  isProtectedAssetUrl,
+} from './protectedImage';
 
-async function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read image data'));
-    reader.readAsDataURL(blob);
-  });
+export interface PdfExportOptions {
+  /** Required signature image URLs (data URLs or protected API URLs) that must be loaded & decoded before export. */
+  requiredSignatureUrls?: string[];
+  /** Custom user-facing error message if a required signature fails to load. */
+  signatureErrorMessage?: string;
 }
 
+type RestoreAction = () => void;
+
 /**
- * Temporarily inlines authenticated same-origin /api/agreements/.../assets/... and
- * /api/customer/assets/... images as data URLs so html-to-image captures private Workers KV assets reliably.
+ * Waits until all required signature images exist in the DOM, fetches any protected
+ * /api/agreements/.../assets/... or /api/customer/assets/... URLs with bounded KV
+ * propagation retries, replaces any loading/error placeholder nodes temporarily with
+ * decoded base64 <img> tags, and asserts naturalWidth > 0 before PDF rasterization.
  */
-async function inlineProtectedImages(elements: HTMLElement[]): Promise<() => void> {
-  const backups: Array<{ img: HTMLImageElement; src: string }> = [];
-  const imgs: HTMLImageElement[] = [];
+async function prepareAndVerifyImages(
+  elements: HTMLElement[],
+  options: PdfExportOptions
+): Promise<RestoreAction> {
+  const restores: RestoreAction[] = [];
+  const requiredSet = new Set(
+    (options.requiredSignatureUrls || []).filter((u): u is string => Boolean(u && u.trim()))
+  );
+  const sigErrorMsg =
+    options.signatureErrorMessage ||
+    'Could not load the customer signature image for the PDF. Please wait a moment and click Retry.';
+
+  // Collect every node that represents an image or protected signature placeholder
+  const protectedNodes: HTMLElement[] = [];
+  const inlineImgNodes: HTMLImageElement[] = [];
+
   for (const el of elements) {
-    imgs.push(...Array.from(el.querySelectorAll('img')));
+    protectedNodes.push(
+      ...Array.from(el.querySelectorAll<HTMLElement>('[data-protected-src]'))
+    );
+    for (const img of Array.from(el.querySelectorAll<HTMLImageElement>('img'))) {
+      const rawSrc = img.getAttribute('src') || '';
+      if (img.hasAttribute('data-protected-src')) continue;
+      if (isProtectedAssetUrl(rawSrc)) {
+        protectedNodes.push(img);
+      } else {
+        inlineImgNodes.push(img);
+      }
+    }
   }
 
-  for (const img of imgs) {
-    const rawSrc = img.getAttribute('src') || '';
-    const isStaffAsset = rawSrc.startsWith('/api/agreements/');
-    const isCustomerAsset = rawSrc.startsWith('/api/customer/assets/');
-    if (!isStaffAsset && !isCustomerAsset) continue;
+  // Deduplicate protected nodes while preserving order
+  const uniqueProtectedNodes = Array.from(new Set(protectedNodes));
+  const seenRequiredUrls = new Set<string>();
+
+  // Fetch all unique protected URLs first (with generous KV propagation retries)
+  const urlToDataUrl = new Map<string, string>();
+  const uniqueUrls = Array.from(
+    new Set(
+      uniqueProtectedNodes
+        .map((node) => node.getAttribute('data-protected-src') || node.getAttribute('src') || '')
+        .filter((u) => isProtectedAssetUrl(u))
+    )
+  );
+
+  for (const url of uniqueUrls) {
     try {
-      const res = await fetch(rawSrc, {
-        credentials: 'same-origin',
-        headers: isCustomerAsset ? getCustomerAuthHeaders() : getAuthHeaders(),
+      const dataUrl = await fetchProtectedImageDataUrl(url, {
+        retryDelaysMs: [350, 800, 1400],
+        forceFresh: false,
       });
-      if (!res.ok) continue;
-      const dataUrl = await blobToDataUrl(await res.blob());
-      backups.push({ img, src: rawSrc });
-      img.setAttribute('src', dataUrl);
-      if (!img.complete) {
-        await new Promise((resolve) => {
-          img.addEventListener('load', resolve, { once: true });
-          img.addEventListener('error', resolve, { once: true });
-        });
+      urlToDataUrl.set(url, dataUrl);
+    } catch (err) {
+      if (requiredSet.has(url)) {
+        throw new Error(sigErrorMsg);
       }
+      // Even non-listed signature boxes inside ContractDocument should not silently drop
+      const isSigNode = uniqueProtectedNodes.some(
+        (n) =>
+          (n.getAttribute('data-protected-src') || n.getAttribute('src') || '') === url &&
+          n.hasAttribute('data-sig-kind')
+      );
+      if (isSigNode) {
+        throw new Error(sigErrorMsg);
+      }
+      console.warn('Skipping non-required protected image during PDF export:', url, err);
+    }
+  }
+
+  // Replace/inline every protected node with a guaranteed decoded <img>
+  for (const node of uniqueProtectedNodes) {
+    const rawUrl = node.getAttribute('data-protected-src') || node.getAttribute('src') || '';
+    if (requiredSet.has(rawUrl)) {
+      seenRequiredUrls.add(rawUrl);
+    }
+    const dataUrl = urlToDataUrl.get(rawUrl);
+    if (!dataUrl) continue;
+
+    if (node instanceof HTMLImageElement) {
+      const prevSrc = node.getAttribute('src') || '';
+      if (prevSrc !== dataUrl) {
+        restores.push(() => {
+          node.setAttribute('src', prevSrc);
+        });
+        node.setAttribute('src', dataUrl);
+      }
+      try {
+        await ensureImageDecoded(node);
+      } catch {
+        throw new Error(sigErrorMsg);
+      }
+    } else if (node.parentNode) {
+      // Placeholder div (loading spinner or retry UI): swap temporarily with decoded <img>
+      const tempImg = document.createElement('img');
+      tempImg.setAttribute('src', dataUrl);
+      tempImg.setAttribute('alt', 'Signature');
+      tempImg.setAttribute('referrerpolicy', 'no-referrer');
+      tempImg.className = 'max-h-full max-w-full object-contain';
+      const parent = node.parentNode;
+      parent.insertBefore(tempImg, node);
+      parent.removeChild(node);
+      restores.push(() => {
+        if (tempImg.parentNode === parent) {
+          parent.insertBefore(node, tempImg);
+          parent.removeChild(tempImg);
+        }
+      });
+      try {
+        await ensureImageDecoded(tempImg);
+      } catch {
+        throw new Error(sigErrorMsg);
+      }
+    }
+  }
+
+  // Also ensure every direct data:/inline <img> (e.g. freshly drawn signature) is decoded
+  for (const img of inlineImgNodes) {
+    const src = img.getAttribute('src') || '';
+    if (requiredSet.has(src)) {
+      seenRequiredUrls.add(src);
+    }
+    if (!src) continue;
+    try {
+      await ensureImageDecoded(img);
     } catch {
-      // Keep original src if inline fetch fails
+      if (requiredSet.has(src) || img.hasAttribute('data-sig-kind')) {
+        throw new Error(sigErrorMsg);
+      }
+    }
+  }
+
+  // Confirm every explicitly required signature URL was actually rendered inside the captured pages
+  for (const reqUrl of requiredSet) {
+    if (!seenRequiredUrls.has(reqUrl)) {
+      throw new Error(sigErrorMsg);
     }
   }
 
   return () => {
-    for (const item of backups) {
-      item.img.setAttribute('src', item.src);
+    for (let i = restores.length - 1; i >= 0; i--) {
+      try {
+        restores[i]();
+      } catch {
+        // ignore restore errors on unmounted nodes
+      }
     }
   };
 }
@@ -61,7 +177,8 @@ async function inlineProtectedImages(elements: HTMLElement[]): Promise<() => voi
  */
 export async function exportContractPagesToPdf(
   pageElements: HTMLElement[],
-  filename: string
+  filename: string,
+  options: PdfExportOptions = {}
 ): Promise<void> {
   if (!pageElements.length) {
     throw new Error('No contract pages found to export.');
@@ -72,7 +189,7 @@ export async function exportContractPagesToPdf(
     await document.fonts.ready;
   }
 
-  const restoreImages = await inlineProtectedImages(pageElements);
+  const restoreImages = await prepareAndVerifyImages(pageElements, options);
   try {
     const pdf = new jsPDF({
       orientation: 'portrait',
@@ -84,7 +201,6 @@ export async function exportContractPagesToPdf(
     for (let i = 0; i < pageElements.length; i++) {
       const el = pageElements[i];
       const dataUrl = await toPng(el, {
-        cacheBust: true,
         pixelRatio: 2,
         backgroundColor: '#FFFFFF',
         width: el.offsetWidth,
@@ -108,4 +224,29 @@ export async function exportContractPagesToPdf(
   } finally {
     restoreImages();
   }
+}
+
+/**
+ * Waits until the offscreen ContractDocument container commits the specified agreement ID.
+ */
+export async function waitForAgreementRender(
+  agreementId: string,
+  timeoutMs = 2500
+): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const matched = document.querySelector<HTMLElement>(
+      `[aria-hidden="true"] [data-agreement-id="${agreementId.replace(/"/g, '\\"')}"]`
+    );
+    if (matched) {
+      await new Promise((resolve) =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+      );
+      return;
+    }
+    await new Promise((resolve) => window.requestAnimationFrame(resolve));
+  }
+  await new Promise((resolve) =>
+    window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+  );
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { BmLogo } from './BmLogo';
+import { ProtectedImage } from './ProtectedImage';
 import { VehicleDamageDiagram } from './VehicleDamageDiagram';
 import { ARABIC_TERMS, COMPANY_INFO, ENGLISH_TERMS } from '../data/contractTerms';
 import {
@@ -62,14 +63,14 @@ function ContractFooter({ pageNum, note }: { pageNum: number; note?: string }) {
   );
 }
 
-function SectionBar({ en, ar }: { en: string; ar: string }) {
+function SectionBar({ en, ar, compact = false }: { en: string; ar: string; compact?: boolean }) {
   return (
     <div
-      className="flex items-center justify-between px-3 py-1 rounded-sm mb-2"
+      className={`flex items-center justify-between px-3 rounded-sm ${compact ? 'py-0.5 mb-1.5' : 'py-1 mb-2'}`}
       style={{ backgroundColor: '#E6F2F0' }}
     >
-      <span className="text-[11px] font-bold text-[#0D2538]">{en}</span>
-      <span className="contract-ar text-[11px] font-bold text-[#0D2538]">{ar}</span>
+      <span className={`${compact ? 'text-[10.5px]' : 'text-[11px]'} font-bold text-[#0D2538]`}>{en}</span>
+      <span className={`contract-ar ${compact ? 'text-[10.5px]' : 'text-[11px]'} font-bold text-[#0D2538]`}>{ar}</span>
     </div>
   );
 }
@@ -79,22 +80,24 @@ function FieldBox({
   ar,
   value,
   mono = false,
+  compact = false,
   className = '',
 }: {
   en: string;
   ar: string;
   value?: string | number;
   mono?: boolean;
+  compact?: boolean;
   className?: string;
 }) {
   return (
     <div className={className}>
       <div className="flex items-baseline justify-between gap-2 mb-0.5">
-        <span className="text-[9px] font-semibold text-[#0D2538] truncate">{en}</span>
-        <span className="contract-ar text-[9px] font-medium text-slate-600 shrink-0">{ar}</span>
+        <span className={`${compact ? 'text-[8.5px]' : 'text-[9px]'} font-semibold text-[#0D2538] truncate`}>{en}</span>
+        <span className={`contract-ar ${compact ? 'text-[8.5px]' : 'text-[9px]'} font-medium text-slate-600 shrink-0`}>{ar}</span>
       </div>
       <div
-        className={`w-full min-h-[28px] rounded-[3px] border border-slate-300 bg-[#F2F6FA] px-2 flex items-center text-[10.5px] font-medium text-[#0D2538] ${
+        className={`w-full ${compact ? 'min-h-[24px] text-[10px]' : 'min-h-[28px] text-[10.5px]'} rounded-[3px] border border-slate-300 bg-[#F2F6FA] px-2 flex items-center font-medium text-[#0D2538] ${
           mono ? 'font-mono tabular-nums' : ''
         }`}
       >
@@ -150,7 +153,10 @@ export function ContractDocument({
   };
 
   return (
-    <div className={captureMode ? 'flex flex-col gap-0' : 'flex flex-col gap-5 items-center'}>
+    <div
+      data-agreement-id={agreement.id}
+      className={captureMode ? 'flex flex-col gap-0' : 'flex flex-col gap-5 items-center'}
+    >
       {/* PAGE 1: Exact fields from customer scan (Renter, Driver, Licence, Passport & ID) */}
       {shouldShow(1) && (
         <div ref={setRef(0)} className={pageClass} style={pageStyle}>
@@ -424,86 +430,92 @@ export function ContractDocument({
       {shouldShow(3) && (
         <div ref={setRef(2)} className={pageClass} style={pageStyle}>
           <ContractHeader />
-          <div className="px-7 pt-5 pb-3 flex-1 flex flex-col gap-4 overflow-hidden">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-2.5">
+          <div className="px-7 pt-3.5 pb-2.5 flex-1 flex flex-col gap-2.5 overflow-hidden">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-1.5">
               <div>
-                <h2 className="text-[20px] font-bold text-[#0D2538] leading-tight">
+                <h2 className="text-[18px] font-bold text-[#0D2538] leading-tight">
                   Inspection, Rate &amp; Signatures
                 </h2>
-                <p className="text-[10px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                <p className="text-[9.5px] text-slate-500 mt-0.5 font-mono tabular-nums">
                   No. {agreement.agreementNumber || '0000'}
                 </p>
               </div>
               <div className="contract-ar text-right">
-                <h2 className="text-[20px] font-bold text-[#0D2538] leading-tight">
+                <h2 className="text-[18px] font-bold text-[#0D2538] leading-tight">
                   الفحص والقيمة والتوقيعات
                 </h2>
-                <p className="text-[10px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                <p className="text-[9.5px] text-slate-500 mt-0.5 font-mono tabular-nums">
                   رقم: {agreement.agreementNumber || '0000'}
                 </p>
               </div>
             </div>
 
-            {/* Vehicle damage diagram */}
+            {/* Vehicle damage diagram (constrained so all Page 3 sections and signatures fit comfortably) */}
             <div>
-              <SectionBar en="Vehicle Damage Diagram" ar="رسم توضيحي لحالة المركبة" />
-              <div className="border border-slate-300 rounded-[3px] p-2 bg-white max-w-[560px] mx-auto">
+              <SectionBar en="Vehicle Damage Diagram" ar="رسم توضيحي لحالة المركبة" compact />
+              <div className="border border-slate-300 rounded-[3px] p-1.5 bg-white max-w-[380px] mx-auto">
                 <VehicleDamageDiagram markers={agreement.damageMarkers} compact />
               </div>
             </div>
 
             {/* Rate / Charges (R.O. / Bzs) */}
             <div>
-              <SectionBar en="Rate (R.O. / Bzs)" ar="قيمة (ريال / بيسة)" />
-              <div className="grid grid-cols-3 gap-x-3 gap-y-2.5">
+              <SectionBar en="Rate (R.O. / Bzs)" ar="قيمة (ريال / بيسة)" compact />
+              <div className="grid grid-cols-3 gap-x-3 gap-y-1.5">
                 <FieldBox
                   en="Net Rcvd"
                   ar="المبلغ المستلم"
                   value={totals.netReceivedOmr > 0 ? formatOmr(totals.netReceivedOmr) : ''}
                   mono
+                  compact
                 />
                 <FieldBox
                   en="Excess km"
                   ar="زيادة الكيلو"
                   value={totals.excessChargeOmr > 0 ? formatOmr(totals.excessChargeOmr) : ''}
                   mono
+                  compact
                 />
                 <FieldBox
                   en="Petrol"
                   ar="بترول"
                   value={totals.petrolOmr > 0 ? formatOmr(totals.petrolOmr) : ''}
                   mono
+                  compact
                 />
                 <FieldBox
                   en="Washing"
                   ar="غسيل"
                   value={totals.washingOmr > 0 ? formatOmr(totals.washingOmr) : ''}
                   mono
+                  compact
                 />
                 <FieldBox
                   en="Insurance"
                   ar="التأمين"
                   value={totals.insuranceOmr > 0 ? formatOmr(totals.insuranceOmr) : ''}
                   mono
+                  compact
                 />
                 <FieldBox
                   en="Penalty"
                   ar="غرامة"
                   value={totals.penaltyOmr > 0 ? formatOmr(totals.penaltyOmr) : ''}
                   mono
+                  compact
                 />
-                <FieldBox en="Balance" ar="المتبقي" value={formatOmr(totals.balanceOmr)} mono />
+                <FieldBox en="Balance" ar="المتبقي" value={formatOmr(totals.balanceOmr)} mono compact />
                 <div className="col-span-2">
                   <div className="flex items-baseline justify-between gap-2 mb-0.5">
-                    <span className="text-[9px] font-bold text-[#0D2538]">Total</span>
-                    <span className="contract-ar text-[9px] font-bold text-[#0D2538]">المجموع</span>
+                    <span className="text-[8.5px] font-bold text-[#0D2538]">Total</span>
+                    <span className="contract-ar text-[8.5px] font-bold text-[#0D2538]">المجموع</span>
                   </div>
-                  <div className="w-full min-h-[28px] rounded-[3px] border border-[#0B6E5F] bg-[#E6F2F0] px-3 flex items-center justify-end font-mono tabular-nums text-[12.5px] font-bold text-[#0B6E5F]">
+                  <div className="w-full min-h-[24px] rounded-[3px] border border-[#0B6E5F] bg-[#E6F2F0] px-3 flex items-center justify-end font-mono tabular-nums text-[12px] font-bold text-[#0B6E5F]">
                     {formatOmr(totals.grandTotalOmr)} OMR
                   </div>
                 </div>
               </div>
-              <div className="flex items-center justify-between text-[8.5px] text-slate-600 mt-1.5">
+              <div className="flex items-center justify-between text-[8px] text-slate-600 mt-1">
                 <span>50 Bz kilo for the salon and 75 Bz for all-wheel drive.</span>
                 <span className="contract-ar">ويحسب ٥٠ بيسة لكل كيلو زائد للصالون و٧٥ بيسة للدفع الرباعي.</span>
               </div>
@@ -511,8 +523,8 @@ export function ContractDocument({
 
             {/* Acknowledgement & Signatures */}
             <div>
-              <SectionBar en="Acknowledgement & Signatures" ar="الإقرار والتوقيعات" />
-              <div className="text-[9px] text-[#0D2538] leading-snug mb-2.5 flex items-center justify-between gap-3">
+              <SectionBar en="Acknowledgement & Signatures" ar="الإقرار والتوقيعات" compact />
+              <div className="text-[8.5px] text-[#0D2538] leading-snug mb-1.5 flex items-center justify-between gap-3">
                 <span>
                   I hereby certify to have read and understood the front and back of the agreement and agree to all of it.
                 </span>
@@ -521,46 +533,62 @@ export function ContractDocument({
                 </span>
               </div>
 
-              <div className="grid grid-cols-3 gap-x-3 gap-y-2.5">
+              <div className="grid grid-cols-3 gap-x-3 gap-y-2">
                 <FieldBox
                   en="Name"
                   ar="الأسم"
                   value={agreement.hirerName || agreement.renterName}
+                  compact
                 />
                 <FieldBox
                   en="Date (Handover)"
                   ar="التاريخ (التسليم)"
                   value={formatDisplayDate(agreement.inChargeHandoverDate)}
                   mono
+                  compact
                 />
                 <FieldBox
                   en="Date (Receipt)"
                   ar="التاريخ (الاستلام)"
                   value={formatDisplayDate(agreement.inChargeReceiptDate)}
                   mono
+                  compact
                 />
 
                 {[
-                  { en: 'Signature of Hirer', ar: 'توقيع المستأجر', src: agreement.hirerSignature },
-                  { en: 'Rent Incharge (Handover)', ar: 'توقيع المسؤول عند التسليم', src: agreement.inChargeHandoverSignature },
-                  { en: 'Rent Signature (Receipt)', ar: 'توقيع المسؤول عند الاستلام', src: agreement.inChargeReceiptSignature },
+                  {
+                    key: 'hirer_signature',
+                    en: 'Signature of Hirer',
+                    ar: 'توقيع المستأجر',
+                    src: agreement.hirerSignature,
+                  },
+                  {
+                    key: 'handover_signature',
+                    en: 'Rent Incharge (Handover)',
+                    ar: 'توقيع المسؤول عند التسليم',
+                    src: agreement.inChargeHandoverSignature,
+                  },
+                  {
+                    key: 'receipt_signature',
+                    en: 'Rent Signature (Receipt)',
+                    ar: 'توقيع المسؤول عند الاستلام',
+                    src: agreement.inChargeReceiptSignature,
+                  },
                 ].map((sig) => (
-                  <div key={sig.en}>
+                  <div key={sig.key}>
                     <div className="flex items-baseline justify-between gap-1 mb-0.5">
                       <span className="text-[8.5px] font-semibold text-[#0D2538] truncate">{sig.en}</span>
                       <span className="contract-ar text-[8.5px] text-slate-600 shrink-0">{sig.ar}</span>
                     </div>
-                    <div className="h-[74px] rounded-[3px] border border-slate-300 bg-white flex items-center justify-center p-1 overflow-hidden">
-                      {sig.src ? (
-                        <img
-                          src={sig.src}
-                          alt={sig.en}
-                          referrerPolicy="no-referrer"
-                          className="max-h-full max-w-full object-contain"
-                        />
-                      ) : (
-                        <span className="text-[8.5px] text-slate-400">Signature</span>
-                      )}
+                    <div className="h-[84px] rounded-[3px] border border-slate-300 bg-white flex items-center justify-center p-1.5 overflow-hidden">
+                      <ProtectedImage
+                        src={sig.src || ''}
+                        alt={sig.en}
+                        dataSigKind={sig.key}
+                        className="max-h-full max-w-full object-contain"
+                        compact
+                        emptyFallback={<span className="text-[8.5px] text-slate-400">Signature</span>}
+                      />
                     </div>
                   </div>
                 ))}

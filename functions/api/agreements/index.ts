@@ -104,6 +104,25 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       id: agreementId,
     };
 
+    // Guard against stale browser drafts accidentally clearing a remote customer signature
+    if (
+      existing &&
+      typeof existingData.hirerSignature === 'string' &&
+      existingData.hirerSignature.length > 0 &&
+      (existing.status === 'signed' || existing.status === 'returned' || Boolean(existing.signed_at)) &&
+      body.hirerSignature === '' &&
+      body.clearHirerSignature !== true
+    ) {
+      merged.hirerSignature = existingData.hirerSignature;
+      if (!merged.signedAt && existing.signed_at) {
+        merged.signedAt = existing.signed_at;
+      }
+      if (merged.status === 'draft' || merged.status === 'awaiting_signature') {
+        merged.status = existing.status;
+      }
+    }
+    delete merged.clearHirerSignature;
+
     const offloaded = await offloadBinaryFieldsToKV(context.env, agreementId, merged);
     if ('error' in offloaded) {
       return jsonResponse({ error: offloaded.error }, offloaded.status || 400);

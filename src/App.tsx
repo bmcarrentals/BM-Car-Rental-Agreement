@@ -15,6 +15,7 @@ import {
   LogOut,
   MessageCircle,
   Printer,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings,
@@ -60,6 +61,7 @@ import {
   clearDraftLocally,
   createSigningLink,
   deleteAgreementRecord,
+  fetchAgreementById,
   fetchAgreements,
   fetchAuthStatus,
   getNextAgreementNumber,
@@ -72,7 +74,8 @@ import {
   type CompanyBranding,
   type StaffUser,
 } from './utils/storage';
-import { exportContractPagesToPdf } from './utils/pdfExport';
+import { exportContractPagesToPdf, waitForAgreementRender } from './utils/pdfExport';
+import { clearProtectedImageCache } from './utils/protectedImage';
 
 type AppView = 'wizard' | 'history';
 
@@ -255,6 +258,8 @@ function MainAgreementApp({
 
   const [saving, setSaving] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
+  const pdfRetryRef = useRef<(() => void) | null>(null);
   const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
   const [formError, setFormError] = useState('');
   const [serverError, setServerError] = useState('');
@@ -482,12 +487,31 @@ function MainAgreementApp({
     setFormError('');
   };
 
-  const handleOpenAgreement = (item: RentalAgreement) => {
+  const handleOpenAgreement = async (item: RentalAgreement) => {
     setAgreement({ ...item, sameAsRenter: false });
+    setPdfError('');
     setView('wizard');
     setStep(item.hirerSignature ? 4 : 1);
     setPreviewPage(1);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (item.id) {
+      try {
+        const fresh = await fetchAgreementById(item.id);
+        setAgreements((prev) => prev.map((a) => (a.id === fresh.id ? fresh : a)));
+        setAgreement((prev) =>
+          prev.id === fresh.id ? { ...fresh, sameAsRenter: false } : prev
+        );
+        if (fresh.hirerSignature && !item.hirerSignature) {
+          clearProtectedImageCache(fresh.hirerSignature);
+          setStep(4);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          onSessionExpired();
+        }
+      }
+    }
   };
 
   const handleCheckIn = (item: RentalAgreement) => {
@@ -738,51 +762,130 @@ function MainAgreementApp({
     await openShareAccessModal(saved, saved.hirerSignature ? { reissueRevision: true } : undefined);
   };
 
+  const getRequiredSignatures = (target: RentalAgreement): string[] =>
+    [
+      target.hirerSignature,
+      target.inChargeHandoverSignature,
+      target.inChargeReceiptSignature,
+    ].filter((u): u is string => Boolean(u));
+
+  const runPdfExport = async (target: RentalAgreement) => {
+    await waitForAgreementRender(target.id);
+    const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
+    const filename = `BM-Car-Rental-Agreement-${target.agreementNumber || '0000'}.pdf`;
+    await exportContractPagesToPdf(pages, filename, {
+      requiredSignatureUrls: getRequiredSignatures(target),
+      signatureErrorMessage: isAr
+        ? 'تعذر تحميل صورة التوقيع لإدراجها في ملف PDF. يرجى الانتظار لحظة ثم الضغط على إعادة المحاولة.'
+        : 'Could not load the signature image for the PDF. Please wait a moment and click Retry.',
+    });
+    showToast(`${filename} downloaded`);
+  };
+
   const handleDownloadPdf = async () => {
     setExportingPdf(true);
+    setPdfError('');
+    pdfRetryRef.current = () => {
+      void handleDownloadPdf();
+    };
     try {
-      const saved = await persistAgreement();
+      // Guard against overwriting a customer's remote signature from a stale open draft
+      let baseAgreement = agreement;
+      if (
+        agreement.id &&
+        !agreement.hirerSignature &&
+        (agreement.status === 'awaiting_signature' ||
+          agreement.status === 'signed' ||
+          agreement.accessStatus === 'active' ||
+          agreement.accessStatus === 'signed')
+      ) {
+        try {
+          const fresh = await fetchAgreementById(agreement.id);
+          if (fresh.hirerSignature) {
+            baseAgreement = { ...agreement, ...fresh, sameAsRenter: false };
+            setAgreement(baseAgreement);
+            setAgreements((prev) => prev.map((a) => (a.id === fresh.id ? fresh : a)));
+          }
+        } catch {
+          // Proceed carefully; backend also preserves signed remote signatures
+        }
+      }
+
+      const saved =
+        baseAgreement === agreement
+          ? await persistAgreement()
+          : await (async () => {
+              setSaving(true);
+              setServerError('');
+              try {
+                const s = await saveAgreementRecord({
+                  ...baseAgreement,
+                  sameAsRenter: false,
+                  hirerName: baseAgreement.hirerName || baseAgreement.renterName,
+                  status: baseAgreement.hirerSignature ? 'signed' : baseAgreement.status,
+                });
+                setAgreement(s);
+                setAgreements((prev) => [s, ...prev.filter((i) => i.id !== s.id)]);
+                setHasUnsavedDraft(false);
+                return s;
+              } catch (err) {
+                setHasUnsavedDraft(true);
+                handleApiError(err, copy.serverSaveFailed);
+                return null;
+              } finally {
+                setSaving(false);
+              }
+            })();
+
       if (!saved) {
         return;
       }
-      await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
-      const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
-      const filename = `BM-Car-Rental-Agreement-${saved.agreementNumber || '0000'}.pdf`;
-      await exportContractPagesToPdf(pages, filename);
-      showToast(`${filename} downloaded`);
+      await runPdfExport(saved);
     } catch (err) {
-      console.error(err);
-      showToast(
-        isAr
-          ? 'تعذر إنشاء ملف PDF، جرب خيار الطباعة / حفظ PDF.'
-          : 'Could not generate PDF directly. Please try Print / Save PDF.',
-        'err'
-      );
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : isAr
+            ? 'تعذر إنشاء ملف PDF. يرجى المحاولة مرة أخرى.'
+            : 'Could not generate PDF. Please retry.';
+      setPdfError(msg);
+      showToast(msg, 'err');
     } finally {
       setExportingPdf(false);
     }
   };
 
   const handleDownloadPdfFromHistory = async (item: RentalAgreement) => {
-    setAgreement({ ...item, sameAsRenter: false });
     setExportingPdf(true);
+    setPdfError('');
+    pdfRetryRef.current = () => {
+      void handleDownloadPdfFromHistory(item);
+    };
     try {
-      await new Promise((r) =>
-        window.requestAnimationFrame(() =>
-          window.requestAnimationFrame(() => window.requestAnimationFrame(r))
-        )
-      );
-      const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
-      const filename = `BM-Car-Rental-Agreement-${item.agreementNumber || '0000'}.pdf`;
-      await exportContractPagesToPdf(pages, filename);
-      showToast(`${filename} downloaded`);
-    } catch {
-      showToast(
-        isAr
-          ? 'تعذر إنشاء ملف PDF، جرب فتح العقد ثم الطباعة.'
-          : 'Could not generate PDF directly. Open the agreement and try Print / Save PDF.',
-        'err'
-      );
+      let target = item;
+      if (item.id) {
+        try {
+          const fresh = await fetchAgreementById(item.id);
+          target = fresh;
+          setAgreements((prev) => prev.map((a) => (a.id === fresh.id ? fresh : a)));
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            onSessionExpired();
+            return;
+          }
+        }
+      }
+      setAgreement({ ...target, sameAsRenter: false });
+      await runPdfExport(target);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : isAr
+            ? 'تعذر إنشاء ملف PDF. يرجى المحاولة مرة أخرى.'
+            : 'Could not generate PDF. Please retry.';
+      setPdfError(msg);
+      showToast(msg, 'err');
     } finally {
       setExportingPdf(false);
     }
@@ -900,6 +1003,35 @@ function MainAgreementApp({
 
       {/* Main Content */}
       <main className="no-print flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 md:pb-10">
+        {pdfError && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-medium text-red-800 flex flex-wrap items-center justify-between gap-3"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{pdfError}</span>
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => pdfRetryRef.current?.()}
+                disabled={exportingPdf}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isAr ? 'إعادة المحاولة' : 'Retry'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPdfError('')}
+                className="text-xs font-semibold underline cursor-pointer"
+              >
+                {isAr ? 'إخفاء' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        )}
         {view === 'history' ? (
           <AgreementsHistory
             agreements={agreements}

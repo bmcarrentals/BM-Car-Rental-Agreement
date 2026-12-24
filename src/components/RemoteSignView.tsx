@@ -8,10 +8,12 @@ import {
   Lock,
   LogOut,
   Phone,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import { BmLogo } from './BmLogo';
 import { ContractDocument } from './ContractDocument';
+import { ProtectedImage } from './ProtectedImage';
 import { SignaturePad } from './SignaturePad';
 import { VehicleDamageDiagram } from './VehicleDamageDiagram';
 import { ARABIC_TERMS, COMPANY_INFO, ENGLISH_TERMS } from '../data/contractTerms';
@@ -33,7 +35,8 @@ import {
   type CompanyBranding,
   type CustomerLinkStatus,
 } from '../utils/storage';
-import { exportContractPagesToPdf } from '../utils/pdfExport';
+import { exportContractPagesToPdf, waitForAgreementRender } from '../utils/pdfExport';
+import { clearProtectedImageCache } from '../utils/protectedImage';
 
 interface RemoteSignViewProps {
   token: string;
@@ -65,6 +68,7 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const captureRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const isAr = lang === 'ar';
@@ -230,8 +234,12 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
         leftDocumentOption: leftDoc,
         agreedTerms: true,
       });
+      if (updated.hirerSignature) {
+        clearProtectedImageCache(updated.hirerSignature);
+      }
       setAgreement(updated);
       setCanSign(false);
+      setPdfError('');
     } catch (err) {
       setSubmitError(
         err instanceof Error
@@ -248,13 +256,30 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
   const handleDownloadPdf = async () => {
     if (!agreement) return;
     setExportingPdf(true);
+    setPdfError('');
     try {
-      await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
+      await waitForAgreementRender(agreement.id);
       const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
+      const requiredSignatureUrls = [
+        agreement.hirerSignature,
+        agreement.inChargeHandoverSignature,
+        agreement.inChargeReceiptSignature,
+      ].filter((u): u is string => Boolean(u));
       const filename = `BM-Car-Rental-Agreement-${agreement.agreementNumber || '0000'}.pdf`;
-      await exportContractPagesToPdf(pages, filename);
-    } catch {
-      window.print();
+      await exportContractPagesToPdf(pages, filename, {
+        requiredSignatureUrls,
+        signatureErrorMessage: isAr
+          ? 'تعذر تحميل صورة التوقيع لإدراجها في ملف PDF. يرجى الانتظار لحظة ثم الضغط على إعادة المحاولة.'
+          : 'Could not load the signature image for the PDF. Please wait a moment and click Retry.',
+      });
+    } catch (err) {
+      setPdfError(
+        err instanceof Error
+          ? err.message
+          : isAr
+            ? 'تعذر إنشاء ملف PDF. يرجى المحاولة مرة أخرى.'
+            : 'Could not generate PDF. Please try again.'
+      );
     } finally {
       setExportingPdf(false);
     }
@@ -481,6 +506,24 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
               </div>
             )}
 
+            {pdfError && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-red-50 border border-red-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm text-red-800"
+              >
+                <span>{pdfError}</span>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={exportingPdf}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-white border border-red-300 text-xs font-semibold text-red-800 hover:bg-red-100 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{isAr ? 'إعادة المحاولة' : 'Retry'}</span>
+                </button>
+              </div>
+            )}
+
             <div className="bg-white rounded-2xl border border-bm-border p-5 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -633,12 +676,13 @@ export function RemoteSignView({ token }: RemoteSignViewProps) {
                     <div className="text-xs font-semibold text-bm-muted">
                       {isAr ? 'التوقيع المسجل' : 'Submitted Signature'}
                     </div>
-                    <div className="max-w-xs p-3 border border-bm-border rounded-xl bg-bm-canvas/60">
-                      <img
+                    <div className="max-w-xs h-24 p-3 border border-bm-border rounded-xl bg-bm-canvas/60 flex items-center justify-center">
+                      <ProtectedImage
                         src={agreement.hirerSignature}
-                        alt="Customer signature"
-                        referrerPolicy="no-referrer"
-                        className="h-20 mx-auto object-contain"
+                        alt={isAr ? 'توقيع المستأجر' : 'Customer signature'}
+                        dataSigKind="hirer_signature"
+                        className="max-h-full max-w-full object-contain"
+                        retryLabel={isAr ? 'إعادة المحاولة' : 'Retry'}
                       />
                     </div>
                   </div>
