@@ -1247,8 +1247,29 @@ async function startServer() {
   // Protected Agreement Routes
   // Protected Fleet Vehicle Management API (local parity with Cloudflare D1 Functions)
   app.get('/api/fleet', requireStaff, async (req, res) => {
-    const { hydrateFleetRow } = await import('./functions/_lib/fleet.ts');
+    const { STARTER_FLEET_VEHICLES, buildPlateKey, hydrateFleetRow } = await import('./functions/_lib/fleet.ts');
     const store = readStore();
+    if (store.fleetVehicles.length === 0) {
+      const now = new Date().toISOString();
+      store.fleetVehicles = STARTER_FLEET_VEHICLES.map((v) => ({
+        id: v.id,
+        name: v.name,
+        plate_code: v.plateCode,
+        plate_number: v.plateNumber,
+        plate_key: buildPlateKey(v.plateCode, v.plateNumber),
+        colour: v.colour,
+        vehicle_class: v.vehicleClass,
+        daily_rate_omr: v.dailyRateOmr,
+        weekly_rate_omr: v.weeklyRateOmr,
+        monthly_rate_omr: v.monthlyRateOmr,
+        is_active: 1,
+        archived_at: null,
+        created_by: 'seed',
+        created_at: now,
+        updated_at: now,
+      }));
+      writeStore(store);
+    }
     const activeOnly = String(req.query.activeOnly || '') === 'true';
     const includeArchived = String(req.query.includeArchived || '') === 'true';
     const q = String(req.query.q || '').trim().toLowerCase();

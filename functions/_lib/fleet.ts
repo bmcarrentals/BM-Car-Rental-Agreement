@@ -1,4 +1,139 @@
-import type { FleetVehicleRow } from './types';
+import type { Env, FleetVehicleRow } from './types';
+
+export interface StarterFleetVehicle {
+  id: string;
+  name: string;
+  plateCode: string;
+  plateNumber: string;
+  colour: string;
+  vehicleClass: 'salon' | '4wd';
+  dailyRateOmr: string;
+  weeklyRateOmr: string;
+  monthlyRateOmr: string;
+}
+
+export const STARTER_FLEET_VEHICLES: StarterFleetVehicle[] = [
+  {
+    id: 'flt_seed_1',
+    name: 'Toyota Camry 2025',
+    plateCode: 'A',
+    plateNumber: '1234',
+    colour: 'White',
+    vehicleClass: 'salon',
+    dailyRateOmr: '18.000',
+    weeklyRateOmr: '110.000',
+    monthlyRateOmr: '380.000',
+  },
+  {
+    id: 'flt_seed_2',
+    name: 'Toyota Corolla 2024',
+    plateCode: 'B',
+    plateNumber: '2468',
+    colour: 'Silver',
+    vehicleClass: 'salon',
+    dailyRateOmr: '14.000',
+    weeklyRateOmr: '85.000',
+    monthlyRateOmr: '290.000',
+  },
+  {
+    id: 'flt_seed_3',
+    name: 'Nissan Sunny 2024',
+    plateCode: 'C',
+    plateNumber: '3579',
+    colour: 'Grey',
+    vehicleClass: 'salon',
+    dailyRateOmr: '12.000',
+    weeklyRateOmr: '72.000',
+    monthlyRateOmr: '250.000',
+  },
+  {
+    id: 'flt_seed_4',
+    name: 'Toyota Land Cruiser 2024',
+    plateCode: 'D',
+    plateNumber: '4812',
+    colour: 'Pearl White',
+    vehicleClass: '4wd',
+    dailyRateOmr: '45.000',
+    weeklyRateOmr: '280.000',
+    monthlyRateOmr: '950.000',
+  },
+  {
+    id: 'flt_seed_5',
+    name: 'Nissan Patrol 2024',
+    plateCode: 'E',
+    plateNumber: '5920',
+    colour: 'Black',
+    vehicleClass: '4wd',
+    dailyRateOmr: '40.000',
+    weeklyRateOmr: '250.000',
+    monthlyRateOmr: '850.000',
+  },
+];
+
+export async function ensureFleetSchemaAndSeed(env: Env): Promise<void> {
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS fleet_vehicles (
+       id TEXT PRIMARY KEY,
+       name TEXT NOT NULL,
+       plate_code TEXT NOT NULL DEFAULT '',
+       plate_number TEXT NOT NULL,
+       plate_key TEXT NOT NULL,
+       colour TEXT NOT NULL DEFAULT '',
+       vehicle_class TEXT NOT NULL DEFAULT 'salon' CHECK (vehicle_class IN ('salon', '4wd')),
+       daily_rate_omr TEXT NOT NULL DEFAULT '0.000',
+       weekly_rate_omr TEXT NOT NULL DEFAULT '0.000',
+       monthly_rate_omr TEXT NOT NULL DEFAULT '0.000',
+       is_active INTEGER NOT NULL DEFAULT 1,
+       archived_at TEXT,
+       created_by TEXT,
+       created_at TEXT NOT NULL,
+       updated_at TEXT NOT NULL
+     )`
+  ).run();
+
+  await env.DB.prepare(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_fleet_vehicles_active_plate_key
+       ON fleet_vehicles(plate_key)
+       WHERE archived_at IS NULL`
+  ).run();
+
+  await env.DB.prepare(
+    `CREATE INDEX IF NOT EXISTS idx_fleet_vehicles_status
+       ON fleet_vehicles(archived_at, is_active, name)`
+  ).run();
+
+  // Only pre-fill starter vehicles when the table has never had any records (including archived).
+  const countRow = await env.DB.prepare('SELECT COUNT(*) as total FROM fleet_vehicles').first<{
+    total: number;
+  }>();
+  if (Number(countRow?.total || 0) > 0) return;
+
+  const now = new Date().toISOString();
+  for (const v of STARTER_FLEET_VEHICLES) {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO fleet_vehicles (
+         id, name, plate_code, plate_number, plate_key, colour, vehicle_class,
+         daily_rate_omr, weekly_rate_omr, monthly_rate_omr, is_active,
+         archived_at, created_by, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, NULL, 'seed', ?, ?)`
+    )
+      .bind(
+        v.id,
+        v.name,
+        v.plateCode,
+        v.plateNumber,
+        buildPlateKey(v.plateCode, v.plateNumber),
+        v.colour,
+        v.vehicleClass,
+        v.dailyRateOmr,
+        v.weeklyRateOmr,
+        v.monthlyRateOmr,
+        now,
+        now
+      )
+      .run();
+  }
+}
 
 export interface HydratedFleetVehicle {
   id: string;

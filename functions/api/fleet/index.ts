@@ -1,5 +1,6 @@
 import { jsonResponse, requireStaff } from '../../_lib/auth';
 import {
+  ensureFleetSchemaAndSeed,
   hydrateFleetRow,
   isDuplicatePlateError,
   isMissingTableError,
@@ -14,6 +15,7 @@ export const onRequestGet = async (context: PagesFunctionContext): Promise<Respo
   if (!auth.ok) return auth.response;
 
   try {
+    await ensureFleetSchemaAndSeed(context.env);
     const url = new URL(context.request.url);
     const activeOnly = url.searchParams.get('activeOnly') === 'true';
     const includeArchived = url.searchParams.get('includeArchived') === 'true';
@@ -54,6 +56,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
   if (!auth.ok) return auth.response;
 
   try {
+    await ensureFleetSchemaAndSeed(context.env);
     let rawBody: unknown;
     try {
       rawBody = await context.request.json();

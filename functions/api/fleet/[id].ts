@@ -1,5 +1,6 @@
 import { jsonResponse, requireStaff } from '../../_lib/auth';
 import {
+  ensureFleetSchemaAndSeed,
   hydrateFleetRow,
   isDuplicatePlateError,
   isMissingTableError,
@@ -16,6 +17,7 @@ export const onRequestGet = async (
   if (!auth.ok) return auth.response;
 
   try {
+    await ensureFleetSchemaAndSeed(context.env);
     const id = sanitizeId(context.params.id);
     const row = await context.env.DB.prepare(
       'SELECT * FROM fleet_vehicles WHERE id = ? LIMIT 1'
@@ -45,6 +47,7 @@ export const onRequestPatch = async (
   if (!auth.ok) return auth.response;
 
   try {
+    await ensureFleetSchemaAndSeed(context.env);
     const id = sanitizeId(context.params.id);
     const existing = await context.env.DB.prepare(
       'SELECT * FROM fleet_vehicles WHERE id = ? LIMIT 1'
@@ -187,6 +190,7 @@ export const onRequestDelete = async (
   if (!auth.ok) return auth.response;
 
   try {
+    await ensureFleetSchemaAndSeed(context.env);
     const id = sanitizeId(context.params.id);
     const existing = await context.env.DB.prepare(
       'SELECT * FROM fleet_vehicles WHERE id = ? LIMIT 1'
