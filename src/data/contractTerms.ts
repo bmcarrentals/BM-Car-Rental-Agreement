@@ -1,0 +1,121 @@
+export const COMPANY_INFO = {
+  nameEn: 'BIN MOHAMMED LUXURY CAR RENTAL',
+  shortEn: 'BM Car Rental',
+  nameAr: 'بن محمد لتأجير السيارات',
+  cr: '1690436',
+  poBox: '121',
+  pc: '113',
+  countryEn: 'Sultanate of Oman',
+  countryAr: 'سلطنة عمان',
+  phones: ['+968 72420098', '+968 97887359', '+968 98570408'],
+  whatsappDefault: '96872420098',
+};
+
+export interface FleetPreset {
+  name: string;
+  vehicleClass: 'salon' | '4wd';
+  defaultDailyOmr: string;
+  defaultWeeklyOmr: string;
+  defaultMonthlyOmr: string;
+}
+
+export const FLEET_PRESETS: FleetPreset[] = [
+  { name: 'Toyota Camry', vehicleClass: 'salon', defaultDailyOmr: '20.000', defaultWeeklyOmr: '120.000', defaultMonthlyOmr: '380.000' },
+  { name: 'Toyota Corolla', vehicleClass: 'salon', defaultDailyOmr: '15.000', defaultWeeklyOmr: '90.000', defaultMonthlyOmr: '280.000' },
+  { name: 'Hyundai Elantra', vehicleClass: 'salon', defaultDailyOmr: '15.000', defaultWeeklyOmr: '90.000', defaultMonthlyOmr: '290.000' },
+  { name: 'Nissan Altima', vehicleClass: 'salon', defaultDailyOmr: '20.000', defaultWeeklyOmr: '115.000', defaultMonthlyOmr: '360.000' },
+  { name: 'Toyota Land Cruiser', vehicleClass: '4wd', defaultDailyOmr: '55.000', defaultWeeklyOmr: '340.000', defaultMonthlyOmr: '1150.000' },
+  { name: 'Nissan Patrol', vehicleClass: '4wd', defaultDailyOmr: '55.000', defaultWeeklyOmr: '330.000', defaultMonthlyOmr: '1100.000' },
+  { name: 'Toyota Prado', vehicleClass: '4wd', defaultDailyOmr: '40.000', defaultWeeklyOmr: '245.000', defaultMonthlyOmr: '800.000' },
+  { name: 'Mercedes-Benz E-Class', vehicleClass: 'salon', defaultDailyOmr: '65.000', defaultWeeklyOmr: '400.000', defaultMonthlyOmr: '1350.000' },
+  { name: 'BMW 5 Series', vehicleClass: 'salon', defaultDailyOmr: '60.000', defaultWeeklyOmr: '375.000', defaultMonthlyOmr: '1250.000' },
+  { name: 'Lexus ES 350', vehicleClass: 'salon', defaultDailyOmr: '45.000', defaultWeeklyOmr: '275.000', defaultMonthlyOmr: '900.000' },
+];
+
+export const COUNTRY_CODES = [
+  { code: '+968', label: 'Oman', iso: 'OM' },
+  { code: '+971', label: 'UAE', iso: 'AE' },
+  { code: '+966', label: 'Saudi Arabia', iso: 'SA' },
+  { code: '+974', label: 'Qatar', iso: 'QA' },
+  { code: '+965', label: 'Kuwait', iso: 'KW' },
+  { code: '+973', label: 'Bahrain', iso: 'BH' },
+  { code: '+91', label: 'India', iso: 'IN' },
+  { code: '+92', label: 'Pakistan', iso: 'PK' },
+  { code: '+20', label: 'Egypt', iso: 'EG' },
+  { code: '+44', label: 'UK', iso: 'GB' },
+  { code: '+1', label: 'USA', iso: 'US' },
+];
+
+// Transcribed from the original Bin Mohammed Luxury Car Rental contract scan
+export const ENGLISH_TERMS: string[] = [
+  '1. Renter should return the car on the expiry date of agreed rental period; if the car is not returned on time, renter is responsible for additional charges of 25 R.O. each day.',
+  '2. Renter is not allowed to drive this car out of the Sultanate of Oman without a no-objection certificate issued by our company.',
+  '3. In case of an accident, hirer must report it to the police, obtain a report and a permit to repair the car through the Insurance Company, and report to us.',
+  '4. The vehicle was delivered to the hirer in good condition as per the attached checklist, and the hirer undertakes to maintain sufficient water and oil in the vehicle.',
+  '5. The hirer agrees to return the vehicle with fuel, oil, and water, or otherwise pay the value of the difference in case of damage or shortfall.',
+  '6. The hirer must notify the rental office if any mechanical fault or accident occurs and return the car for repair. The hirer is not allowed to carry out any repair without written permission from the Rental Office or pay a penalty of 1,000 R.O.',
+  '7. If any of the given information is found to be false, we reserve the right to cancel the agreement.',
+  '8. The hirer is fully responsible toward the rental office regarding any legal case or commitments concerning the vehicle.',
+  '9. The hirer undertakes not to use the vehicle for towing; in such case, all damage charges will be borne by the hirer.',
+  '10. One day hire means 24 hours. More than 4 extra hours is calculated as a full day; less than 4 hours is charged at 2 rials per hour.',
+  '11. The hirer is warned that any cost due to an accident or damages occurring while under the influence of alcohol will be for the hirer’s account; failure to obtain accident details renders the same.',
+  '12. If a previous agreement was made for weekly/monthly rates, the hirer remains liable to pay the daily rate upon delay.',
+  '13. The hirer is responsible for any damages caused to the car interior or exterior, and will bear the cost of repair.',
+  '14. If the car is returned before the end of the agreed rental period, the office is not committed to refunding the remaining amounts.',
+  '15. If you notice any issue with the car, please do not continue driving. Inform us immediately for replacement and service.',
+  '16. If the vehicle is returned soiled or dirty, an additional minimum charge of R.O. 5 applies; if the seats are heavily soiled, the charge is R.O. 25 depending on the intensity.',
+  '17. In the event of running a red signal or causing a violation requiring impoundment, the tenant agrees to bear the penalty and pay the agreed daily rent until the vehicle is released.',
+  '18. Signing of the second party certifies receipt of a car safe and suitable for work and acknowledges full due diligence inspection; the hirer is legally and financially responsible for any material or moral damage.',
+  '19. If amounts due under this contract (fines, rents, violations, accidents, or otherwise) are not paid, the lessee shall bear all legal fees and attorney fees.',
+  '20. The company is not responsible for private property left inside the vehicle after returning the car to the office.',
+  '21. In case of misuse, the car may be withdrawn at any time and at any place by the office or its authorized representative, and the hirer must pay the full amount due.',
+  '22. The sponsor binds jointly and severally with the tenant for the implementation of all terms of this contract.',
+  '23. The tenant shall not be discharged until full delivery of the vehicle in good condition, payment of all amounts due, and receipt of written proof of discharge from the lessor.',
+  '24. The renter will be charged for the value of damages incurred during repair time at the daily rental rate.',
+  '25. The tenant commits to accepting spare part prices provided by the authorized agency without reference to external workshop prices, unless agreed in writing.',
+  '26. If the lessee hands the car to another person without prior permission from the Rental Office and the car is involved in an accident, the office has the right to claim a penalty of R.O. 500.',
+  '27. The lessee shall pay 0.050 R.O. (50 Bz) per extra km for saloon cars and 0.075 R.O. (75 Bz) per extra km for 4WD vehicles beyond 200 km/day, 1,400 km/week, and 4,000 km/month.',
+  '28. The tenant shall return the vehicle to the office personally upon presenting their ID card; otherwise, the office reserves the right to refuse receipt.',
+  '29. The hirer is responsible for any damages caused to the car interior or exterior and will bear the full repair cost.',
+  '30. The hirer must pay 100 R.O. as insurance contribution for each accident plus third-party costs, police fees, recovery/towing charges, and daily rent during repair. If the car is cancelled/totaled, the hirer must pay 1,000 R.O. (or full insurance/car value if third-party only).',
+  '31. The office has the right to disable the car electronically and withdraw it upon contract termination, leaving agreed areas, excessive speeding, misuse, delay, or failure to respond to registered phone contact.',
+  '32. The tenant shall pay all fines incurred during the rental period, including traffic violations, and authorizes the transfer of violations into their name even while the vehicle is in their possession.',
+  '33. In the event of tampering with the car’s tracking device, the renter shall bear damages and pay a fine of 200 Omani Rials.',
+  '34. Refund of any security deposit paid is processed within seven (7) working days from the date of submitting the return application.',
+];
+
+export const ARABIC_TERMS: string[] = [
+  '١- على المستأجر إرجاع السيارة عند انتهاء مدة الإيجار المتفق عليها، وفي حالة عدم إرجاع السيارة في الوقت المحدد يلتزم المستأجر بدفع المبالغ الإضافية غرامة ٢٥ ريالاً لكل يوم.',
+  '٢- التأجير لمدة يوم يعني ٢٤ ساعة، وكل ما يزيد عن ٤ ساعات يحسب كيوم كامل، وأقل من ٤ ساعات يحسب كل ساعة بريالين للصالون و٤ ريال للفورويل.',
+  '٣- في حالة حدوث حادث على السيارة يجب على المستأجر الاتصال بالرب، مركز الشرطة، وإتمام الإجراءات حتى الحصول على تقرير نهائي لإصلاح السيارة عن طريق شركة التأمين وكذلك إبلاغ المكتب عن ذلك.',
+  '٤- سُلمت المركبة للمستأجر بحالة جيدة وأنه ملزم بملئها بالماء والزيت عند الضرورة.',
+  '٥- عند إعادة المركبة يجب أن تكون كمية الوقود والزيت والمحروقات كما كانت عليه عند الاستلام، ويمكن للمستأجر دفع بدل وإذا حدث عطل بالمركبة نتيجة نقص الماء أو الأيل يتحمل تصليح الضرر.',
+  '٦- يجب إعادة المركبة للمكتب في حالة أي عطل فني ولا يجوز الإيجار لأشخاص آخرين بإصلاحها بدون موافقة خطية من المكتب، وإذا خالف هذا البند يتحمل المستأجر دفع غرامة ١,٠٠٠ ريال.',
+  '٧- إذا تبين أن المعلومات المقدمة من المستأجر غير مطابقة لشروط العقد يحق للمكتب إبطاله.',
+  '٨- المستأجر مسؤول مسؤولية تامة تجاه المكتب في حالة وجود شكوى أو قضية أو أية التزامات أخرى تتعلق بالمركبة.',
+  '٩- لا يحق للمستأجر استعمال المركبة لسحب مركبة أخرى أو استعمال أدواتها مما يشكل أضراراً على السيارة، حيث يتحمل المستأجر الأضرار الناتجة عن ذلك.',
+  '١٠- لا يسمح للمستأجر باستعمال هذه السيارة خارج سلطنة عمان إلا بعد الحصول على شهادة عدم ممانعة صادرة من شركتنا.',
+  '١١- إذا وقع حادث والمستأجر تحت تأثير المشروبات الروحية أو أي مخدر آخر أياً كان نوعه فيترتب عليه دفع تعويض شامل عن أي خسائر وأضرار تلحق بالمركبة ويكون مسؤولاً مسؤولية تامة أمام الجهات الرسمية.',
+  '١٢- عند انتهاء عقد الإيجار الأسبوعي أو الشهري فسوف يحسب الإيجار بواقع السعر اليومي.',
+  '١٣- المستأجر مسؤول عن أية تلف أو مفقودات قد تحدث بداخل أو خارج السيارة وهو ملزم بإصلاحها.',
+  '١٤- إذا أعاد المستأجر السيارة قبل انتهاء مدة العقد، المكتب غير ملزم بإعادة باقي مبلغ الإيجار.',
+  '١٥- في حالة اكتشاف المستأجر لأي خلل بالمركبة أثناء القيادة يجب عليه التوقف فوراً والاتصال بنا وكذلك عند الحاجة للسرفيس.',
+  '١٦- في حالة إرجاع السيارة غير نظيفة أو متسخة من الخارج أو الداخل سيدفع المستأجر على الأقل ٥ ريال عماني، وفي حالة وجود بقع على الكراسي يتحمل ٢٠ ريال عماني على الأقل.',
+  '١٧- يتعهد المستأجر بالحضور في حالة ارتكابه مخالفة قطع الإشارة الحمراء وتخليص السيارة من التعميم وإلا فإنه يوافق الموافقة التامة للجهة الكفيلة بتحمل قيمة وقوف السيارة في الحجز حسب الإيجار اليومي المتفق عليه.',
+  '١٨- توقيع الطرف الثاني هذا العقد واستلامه السيارة إقراراً منه بأنها سليمة وصالحة للعمل ولا يوجد بها أية نواقص وأنه عاينها المعاينة التامة للجهة المؤجرة، كما أنه يعتبر المسؤول وحده مدنياً وجزائياً عما يتسبب للغير وإلحاق بها من أضرار مادية ومعنوية وذلك باعتباره الحائز القانوني للمركبة.',
+  '١٩- في حالة عدم سداد المبالغ المترتبة على هذا العقد من غرامات وإيجارات ومخالفات أو حوادث أو أخرى يتحمل المستأجر كافة الرسوم القضائية وأتعاب المحاماة.',
+  '٢٠- المؤسسة غير مسؤولة عن الممتلكات الخاصة التي يتركها المستأجر داخل المركبة بعد تسليمها.',
+  '٢١- يعتبر الكفيل ملزماً ومتضامناً مع المستأجر عن تنفيذ بنود هذا العقد.',
+  '٢٢- لا تبرأ ذمة المستأجر في كل الحالات إلا بعد تسليم السيارة بحالة جيدة ودفع جميع المبالغ الواجبة عليه واستلامه ما يثبت براءة ذمته من المؤجر كتابياً.',
+  '٢٣- المستأجر يكون مسؤولاً عن دفع قيمة تعطيل المركبة خلال فترة التصليح بواقع السعر اليومي.',
+  '٢٤- يلتزم المستأجر بقبول عرض أسعار قطع الغيار المقدمة من الوكالة فقط دون الرجوع إلى أسعار الورش الخارجية إلا باتفاق خطي بين المؤجر والمستأجر.',
+  '٢٥- لا يحق للمستأجر إعطاء السيارة لشخص آخر بدون علم المكتب وإذا حدث ذلك يحق للمكتب مطالبة المستأجر ٢٠٠ ريال نظير الإخلال بهذا الشرط.',
+  '٢٦- يلتزم المستأجر بدفع مبلغ وقدره ٥٠ بيسة للصالون و٧٥ بيسة للسيارات الدفع الرباعي للإيجار الواحد عن كل زيادة تسجل في عداد السيارة المجوزة بعد ٢٠٠ كم في الإيجار اليومي، و١,٤٠٠ كم في الإيجار الأسبوعي، و٤,٠٠٠ كم في الإيجار الشهري.',
+  '٢٧- يلتزم المستأجر بإعادة المركبة إلى المكتب بنفسه مع إبراز البطاقة الشخصية ولا يجوز له إنابة الغير في ذلك، والمكتب الحق برفض استلامها من الغير.',
+  '٢٨- يلتزم المستأجر بدفع مبلغ وقدره ١٠٠ ريال عماني غرامة للمكتب عن كل حادث يقع للسيارة مع تحمله كافة التكاليف المالية الأخرى المستحقة للشرطة وشركة التأمين، كما يحاسب على الإيجار اليومي المتفق عليه قبل الحادث حتى انتهاء فترة الإصلاح، وفي حالة إلغاء المركبة يلتزم بدفع ١,٠٠٠ ريال عماني أو قيمتها الكاملة في حالة التأمين طرف ثالث.',
+  '٢٩- لا يحق للمستأجر إعادة تأجير المركبة أو استعمالها في غير الأغراض المخصصة من أجلها ويحق للمكتب إيقاف السيارة إلكترونياً وسحبها في حال إنهاء العقد أو الخروج عن المناطق المتفق عليها أو السرعة الزائدة أو سوء الاستخدام أو التأخير أو عدم الرد على الهاتف المسجل.',
+  '٣٠- يلتزم المستأجر بدفع جميع الغرامات خلال فترة استئجار المركبة بما في ذلك المخالفات المرورية ويفوض المستأجر المكتب بترحيل المخالفات باسمه في أي وقت حتى وكانت المركبة بحوزته.',
+  '٣١- تحدد محكمة السيب مكاناً للشكاوى أو رفع الدعاوى للمطالبات المدنية أو الجزائية.',
+  '٣٢- في حالة العبث بأجهزة التتبع الخاصة بالسيارة يتحمل المستأجر نتيجة الضرر بدفع غرامة ٢٠٠ ريال عماني.',
+  '٣٣- طريقة استرجاع المبلغ المدفوع خلال سبعة أيام عمل من تاريخ تقديم الطلب.',
+];

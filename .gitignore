@@ -9,7 +9,7 @@ coverage/
 .dev.vars
 !.dev.vars.example
 .wrangler/
-data/
+/data/
 *.sqlite
 *.sqlite3
 *.db
