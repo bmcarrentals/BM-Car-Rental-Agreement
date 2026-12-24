@@ -13,7 +13,7 @@ async function blobToDataUrl(blob: Blob): Promise<string> {
 
 /**
  * Temporarily inlines authenticated same-origin /api/agreements/.../assets/... and
- * /api/customer/assets/... images as data URLs so html-to-image captures private R2 assets reliably.
+ * /api/customer/assets/... images as data URLs so html-to-image captures private Workers KV assets reliably.
  */
 async function inlineProtectedImages(elements: HTMLElement[]): Promise<() => void> {
   const backups: Array<{ img: HTMLImageElement; src: string }> = [];

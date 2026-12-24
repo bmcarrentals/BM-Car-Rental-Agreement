@@ -1,4 +1,5 @@
 import { jsonResponse, requireStaff } from '../../../../_lib/auth';
+import { getKvBinaryWithRetry } from '../../../../_lib/agreements';
 import { sanitizeFilename, sanitizeId } from '../../../../_lib/crypto';
 import type { AssetRow, PagesFunctionContext } from '../../../../_lib/types';
 
@@ -22,21 +23,30 @@ export const onRequestGet = async (
       return jsonResponse({ error: 'Asset not found' }, 404);
     }
 
-    const object = await context.env.BM_R2.get(row.r2_key);
+    const object = await getKvBinaryWithRetry(context.env, row.kv_key);
     if (!object) {
-      return jsonResponse({ error: 'Asset object missing from storage' }, 404);
+      return jsonResponse(
+        { error: 'File is temporarily unavailable or missing from storage. Please retry.' },
+        404
+      );
     }
 
     const safeFilename = sanitizeFilename(row.original_name, `${row.kind}`);
+    const contentType =
+      row.content_type ||
+      (typeof object.metadata?.contentType === 'string' ? object.metadata.contentType : '') ||
+      'application/octet-stream';
+
     const headers = new Headers({
-      'Content-Type': row.content_type || object.httpMetadata?.contentType || 'application/octet-stream',
+      'Content-Type': contentType,
       'Cache-Control': 'private, no-store, no-cache, must-revalidate',
       'X-Content-Type-Options': 'nosniff',
+      'X-Robots-Tag': 'noindex, nofollow',
       'Content-Disposition': `inline; filename="${safeFilename}"`,
       'Referrer-Policy': 'no-referrer',
     });
 
-    return new Response(object.body, { status: 200, headers });
+    return new Response(object.value, { status: 200, headers });
   } catch (err) {
     console.error('asset proxy error:', err);
     return jsonResponse({ error: 'Could not retrieve file.' }, 500);

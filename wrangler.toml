@@ -1,22 +1,21 @@
-name = "bm-car-rental"
+name = "bm-car-rental-agreement"
 compatibility_date = "2026-12-01"
 pages_build_output_dir = "dist"
 
-# Cloudflare D1 database binding
-# Replace database_id with the UUID returned by: npx wrangler d1 create bm-car-rental-db
+# Cloudflare D1 database binding (Free Plan)
 [[d1_databases]]
 binding = "DB"
 database_name = "bm-car-rental-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "b0a914fe-2835-409f-baad-3c3fa30fec34"
 migrations_dir = "migrations"
 
-# Private Cloudflare R2 bucket binding (keep public access DISABLED)
-# Create with: npx wrangler r2 bucket create bm-car-rental-private
-[[r2_buckets]]
-binding = "BM_R2"
-bucket_name = "bm-car-rental-private"
+# Cloudflare Workers KV binding for private signatures & documents (Free Plan)
+# Namespace: bm-car-rental-storage
+[[kv_namespaces]]
+binding = "BM_KV"
+id = "282cd8b5eff24636a3447d66ab24c4b8"
 
-# Non-secret defaults (override secrets via Cloudflare Pages Dashboard -> Settings -> Variables and Secrets)
+# Non-secret defaults (set secrets in Cloudflare Pages Dashboard -> Settings -> Variables and Secrets)
 [vars]
-SIGN_TOKEN_TTL_HOURS = "72"
-SESSION_TTL_HOURS = "168"
+SIGN_TOKEN_TTL_HOURS = "24"
+SESSION_TTL_HOURS = "24"

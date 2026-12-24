@@ -1,4 +1,5 @@
 import { jsonResponse } from '../../../_lib/auth';
+import { getKvBinaryWithRetry } from '../../../_lib/agreements';
 import { sanitizeFilename, sanitizeId } from '../../../_lib/crypto';
 import { requireCustomerSession } from '../../../_lib/security';
 import type { AssetRow, PagesFunctionContext } from '../../../_lib/types';
@@ -24,12 +25,15 @@ export const onRequestGet = async (
       return jsonResponse({ error: 'Asset not found.' }, 404);
     }
 
-    const object = await context.env.BM_R2.get(row.r2_key);
+    const object = await getKvBinaryWithRetry(context.env, row.kv_key);
     if (!object) {
-      return jsonResponse({ error: 'File missing from storage.' }, 404);
+      return jsonResponse(
+        { error: 'Image is temporarily unavailable or missing from storage.' },
+        404
+      );
     }
 
-    return new Response(object.body, {
+    return new Response(object.value, {
       status: 200,
       headers: {
         'Content-Type': row.content_type || 'image/png',

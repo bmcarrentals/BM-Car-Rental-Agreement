@@ -4,7 +4,7 @@ import {
   deleteAllAgreementAssets,
   hydrateAgreementRow,
   normalizeStatus,
-  offloadBinaryFieldsToR2,
+  offloadBinaryFieldsToKV,
 } from '../../_lib/agreements';
 import { sanitizeId } from '../../_lib/crypto';
 import { revokeCustomerSessionsForAgreement, writeAuditLog } from '../../_lib/security';
@@ -68,9 +68,9 @@ export const onRequestPatch = async (
     }
 
     const merged = { ...existingData, ...patch, id: existing.id };
-    const offloaded = await offloadBinaryFieldsToR2(context.env, existing.id, merged);
+    const offloaded = await offloadBinaryFieldsToKV(context.env, existing.id, merged);
     if ('error' in offloaded) {
-      return jsonResponse({ error: offloaded.error }, 400);
+      return jsonResponse({ error: offloaded.error }, offloaded.status || 400);
     }
 
     const cleanData = offloaded.data;

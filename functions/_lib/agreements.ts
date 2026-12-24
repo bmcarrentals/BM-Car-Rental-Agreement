@@ -1,7 +1,18 @@
-import { generateId, parseDataUrl, sanitizeFilename, sanitizeId } from './crypto';
+import {
+  MAX_SIGNATURE_BYTES,
+  MAX_UPLOAD_BYTES,
+  generateId,
+  generateToken,
+  parseDataUrl,
+  sanitizeFilename,
+  sanitizeId,
+} from './crypto';
 import type { AgreementRow, AssetRow, CustomerAccessLinkRow, Env } from './types';
 
 type SignatureKind = 'hirer_signature' | 'handover_signature' | 'receipt_signature';
+
+const STORAGE_VERSION = 1;
+const KV_READ_RETRY_DELAYS_MS = [250, 650];
 
 const ALLOWED_STATUSES = new Set(['draft', 'awaiting_signature', 'signed', 'returned']);
 const FORBIDDEN_KEYS = new Set([
@@ -42,6 +53,11 @@ export interface HydratedAgreement {
   [key: string]: unknown;
 }
 
+export interface StorageError {
+  error: string;
+  status?: number;
+}
+
 export function cleanAgreementPayload(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
@@ -70,7 +86,62 @@ export function computeEffectiveLinkStatus(link: CustomerAccessLinkRow | null): 
   return 'active';
 }
 
-async function storeDataUrlInR2(
+function classifyKvError(err: unknown): StorageError {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('limit') ||
+    lower.includes('quota') ||
+    lower.includes('429') ||
+    lower.includes('too many') ||
+    lower.includes('exceeded') ||
+    lower.includes('capacity')
+  ) {
+    return {
+      error:
+        'Cloudflare KV storage quota or daily Free-plan write limit reached. Remove old agreements or try again later.',
+      status: 507,
+    };
+  }
+  if (lower.includes('value length') || lower.includes('too large')) {
+    return {
+      error: 'Uploaded file is too large for KV storage.',
+      status: 413,
+    };
+  }
+  return {
+    error: 'Could not save file to Cloudflare KV storage. Please verify the BM_KV binding.',
+    status: 503,
+  };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Reads an immutable binary object from Workers KV with short bounded retries
+ * to handle KV eventual consistency immediately after a write.
+ */
+export async function getKvBinaryWithRetry(
+  env: Env,
+  kvKey: string
+): Promise<{ value: ArrayBuffer; metadata: Record<string, unknown> | null } | null> {
+  if (!env.BM_KV) return null;
+
+  for (let attempt = 0; attempt <= KV_READ_RETRY_DELAYS_MS.length; attempt++) {
+    const result = await env.BM_KV.getWithMetadata<Record<string, unknown>>(kvKey, 'arrayBuffer');
+    if (result && result.value) {
+      return { value: result.value, metadata: result.metadata || null };
+    }
+    if (attempt < KV_READ_RETRY_DELAYS_MS.length) {
+      await sleep(KV_READ_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+  return null;
+}
+
+async function storeDataUrlInKV(
   env: Env,
   agreementId: string,
   kind: AssetRow['kind'],
@@ -78,43 +149,73 @@ async function storeDataUrlInR2(
   label: string,
   originalName: string,
   allowPdf = false
-): Promise<{ assetId: string; url: string } | { error: string }> {
-  const parsed = parseDataUrl(dataUrl, allowPdf);
-  if (!parsed.ok) return { error: parsed.error };
+): Promise<{ assetId: string; url: string } | StorageError> {
+  if (!env.BM_KV) {
+    return {
+      error: 'BM_KV storage binding is not configured on this Cloudflare Pages project.',
+      status: 503,
+    };
+  }
+
+  const maxBytes =
+    kind === 'doc_image' || kind === 'pdf' ? MAX_UPLOAD_BYTES : MAX_SIGNATURE_BYTES;
+  const parsed = parseDataUrl(dataUrl, allowPdf, maxBytes);
+  if (!parsed.ok) return { error: parsed.error, status: parsed.status || 400 };
 
   const assetId = generateId('ast');
+  const immutableVersion = generateToken(8);
   const folder = kind === 'doc_image' ? 'docs' : kind === 'pdf' ? 'pdfs' : 'signatures';
-  const r2Key = `${folder}/${sanitizeId(agreementId)}/${assetId}.${parsed.value.extension}`;
+  // Immutable versioned key: never overwritten, avoiding KV eventual consistency stale reads
+  const kvKey = `v${STORAGE_VERSION}/${folder}/${sanitizeId(agreementId)}/${assetId}/${immutableVersion}.${parsed.value.extension}`;
   const safeName = sanitizeFilename(originalName, `${kind}.${parsed.value.extension}`);
+  const nowIso = new Date().toISOString();
 
-  await env.BM_R2.put(r2Key, parsed.value.bytes, {
-    httpMetadata: {
-      contentType: parsed.value.contentType,
-      cacheControl: 'private, no-store',
-    },
-    customMetadata: {
-      agreementId,
-      kind,
-      originalName: safeName,
-    },
-  });
+  // Copy Uint8Array into a standalone ArrayBuffer compatible with Workers KV
+  const exactBuffer = parsed.value.bytes.buffer.slice(
+    parsed.value.bytes.byteOffset,
+    parsed.value.bytes.byteOffset + parsed.value.bytes.byteLength
+  );
 
-  await env.DB.prepare(
-    `INSERT INTO agreement_assets (id, agreement_id, kind, label, r2_key, content_type, byte_size, original_name, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      assetId,
-      agreementId,
-      kind,
-      label.slice(0, 64),
-      r2Key,
-      parsed.value.contentType,
-      parsed.value.bytes.byteLength,
-      safeName,
-      new Date().toISOString()
+  try {
+    await env.BM_KV.put(kvKey, exactBuffer as ArrayBuffer, {
+      metadata: {
+        agreementId,
+        kind,
+        contentType: parsed.value.contentType,
+        originalName: safeName,
+        byteSize: parsed.value.bytes.byteLength,
+        storageVersion: STORAGE_VERSION,
+        uploadedAt: nowIso,
+      },
+    });
+  } catch (err) {
+    console.error('KV put failed:', err);
+    return classifyKvError(err);
+  }
+
+  try {
+    await env.DB.prepare(
+      `INSERT INTO agreement_assets (id, agreement_id, kind, label, kv_key, storage_version, content_type, byte_size, original_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run();
+      .bind(
+        assetId,
+        agreementId,
+        kind,
+        label.slice(0, 64),
+        kvKey,
+        STORAGE_VERSION,
+        parsed.value.contentType,
+        parsed.value.bytes.byteLength,
+        safeName,
+        nowIso
+      )
+      .run();
+  } catch (err) {
+    // Clean up orphaned KV object if D1 insert fails
+    await env.BM_KV.delete(kvKey).catch(() => undefined);
+    throw err;
+  }
 
   return { assetId, url: getAssetProxyUrl(agreementId, assetId) };
 }
@@ -125,38 +226,45 @@ async function deleteSignatureAssetsOfKind(
   kind: SignatureKind
 ): Promise<void> {
   const existing = await env.DB.prepare(
-    'SELECT id, r2_key FROM agreement_assets WHERE agreement_id = ? AND kind = ?'
+    'SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = ?'
   )
     .bind(agreementId, kind)
-    .all<{ id: string; r2_key: string }>();
+    .all<{ id: string; kv_key: string }>();
 
   for (const row of existing.results || []) {
-    await env.BM_R2.delete(row.r2_key).catch(() => undefined);
     await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run();
+    if (env.BM_KV && row.kv_key) {
+      await env.BM_KV.delete(row.kv_key).catch(() => undefined);
+    }
   }
 }
 
 export async function deleteAllAgreementAssets(env: Env, agreementId: string): Promise<void> {
   const existing = await env.DB.prepare(
-    'SELECT r2_key FROM agreement_assets WHERE agreement_id = ?'
+    'SELECT kv_key FROM agreement_assets WHERE agreement_id = ?'
   )
     .bind(agreementId)
-    .all<{ r2_key: string }>();
+    .all<{ kv_key: string }>();
 
-  const keys = (existing.results || []).map((r) => r.r2_key).filter(Boolean);
-  if (keys.length > 0) {
-    await env.BM_R2.delete(keys).catch(() => undefined);
-  }
   await env.DB.prepare('DELETE FROM agreement_assets WHERE agreement_id = ?')
     .bind(agreementId)
     .run();
+
+  if (env.BM_KV) {
+    await Promise.all(
+      (existing.results || [])
+        .map((r) => r.kv_key)
+        .filter(Boolean)
+        .map((key) => env.BM_KV.delete(key).catch(() => undefined))
+    );
+  }
 }
 
-export async function offloadBinaryFieldsToR2(
+export async function offloadBinaryFieldsToKV(
   env: Env,
   agreementId: string,
   payload: Record<string, unknown>
-): Promise<{ data: Record<string, unknown> } | { error: string }> {
+): Promise<{ data: Record<string, unknown> } | StorageError> {
   const data = { ...payload };
 
   const signatureMap: Array<[string, SignatureKind]> = [
@@ -170,9 +278,18 @@ export async function offloadBinaryFieldsToR2(
     if (typeof val !== 'string') continue;
 
     if (val.startsWith('data:image/')) {
-      await deleteSignatureAssetsOfKind(env, agreementId, kind);
-      const stored = await storeDataUrlInR2(env, agreementId, kind, val, kind, `${kind}.png`);
+      const stored = await storeDataUrlInKV(env, agreementId, kind, val, kind, `${kind}.png`);
       if ('error' in stored) return stored;
+      // Only remove previous signature asset after the new immutable version is committed
+      const existingPrev = await env.DB.prepare(
+        'SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = ? AND id != ?'
+      )
+        .bind(agreementId, kind, stored.assetId)
+        .all<{ id: string; kv_key: string }>();
+      for (const row of existingPrev.results || []) {
+        await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run();
+        await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
+      }
       data[field] = stored.url;
     } else if (val === '') {
       await deleteSignatureAssetsOfKind(env, agreementId, kind);
@@ -183,10 +300,10 @@ export async function offloadBinaryFieldsToR2(
 
   if (Array.isArray(data.docImages)) {
     const existingDocAssets = await env.DB.prepare(
-      `SELECT id, r2_key FROM agreement_assets WHERE agreement_id = ? AND kind = 'doc_image'`
+      `SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = 'doc_image'`
     )
       .bind(agreementId)
-      .all<{ id: string; r2_key: string }>();
+      .all<{ id: string; kv_key: string }>();
     const keptIds = new Set<string>();
     const nextDocs: unknown[] = [];
 
@@ -197,7 +314,7 @@ export async function offloadBinaryFieldsToR2(
       const label = typeof doc.label === 'string' ? doc.label : 'doc';
       const name = typeof doc.name === 'string' ? doc.name : `${label}.jpg`;
       if (dataUrl.startsWith('data:')) {
-        const stored = await storeDataUrlInR2(
+        const stored = await storeDataUrlInKV(
           env,
           agreementId,
           'doc_image',
@@ -223,8 +340,8 @@ export async function offloadBinaryFieldsToR2(
 
     for (const row of existingDocAssets.results || []) {
       if (!keptIds.has(row.id)) {
-        await env.BM_R2.delete(row.r2_key).catch(() => undefined);
         await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run();
+        await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
       }
     }
     data.docImages = nextDocs;
@@ -309,7 +426,7 @@ export function toCustomerVerifiedAgreement(
     hirerSignature: rewriteAssetUrlForCustomer(full.hirerSignature),
     inChargeHandoverSignature: rewriteAssetUrlForCustomer(full.inChargeHandoverSignature),
     inChargeReceiptSignature: rewriteAssetUrlForCustomer(full.inChargeReceiptSignature),
-    // Never expose raw uploaded staff ID images back to unauthenticated browser download caches unnecessarily
+    // Never expose uploaded staff ID images back through customer endpoints
     docImages: [],
     signToken: '',
     accessStatus: computeEffectiveLinkStatus(link),
@@ -319,13 +436,12 @@ export function toCustomerVerifiedAgreement(
   };
 }
 
-export async function saveRemoteSignatureToR2(
+export async function saveRemoteSignatureToKV(
   env: Env,
   agreementId: string,
   dataUrl: string
-): Promise<{ assetId: string; url: string } | { error: string }> {
-  await deleteSignatureAssetsOfKind(env, agreementId, 'hirer_signature');
-  return storeDataUrlInR2(
+): Promise<{ assetId: string; url: string } | StorageError> {
+  const stored = await storeDataUrlInKV(
     env,
     agreementId,
     'hirer_signature',
@@ -333,4 +449,17 @@ export async function saveRemoteSignatureToR2(
     'hirer_signature',
     'hirer_signature.png'
   );
+  if ('error' in stored) return stored;
+
+  // Delete older hirer_signature versions only AFTER the new immutable version is stored
+  const older = await env.DB.prepare(
+    `SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = 'hirer_signature' AND id != ?`
+  )
+    .bind(agreementId, stored.assetId)
+    .all<{ id: string; kv_key: string }>();
+  for (const row of older.results || []) {
+    await env.DB.prepare('DELETE FROM agreement_assets WHERE id = ?').bind(row.id).run();
+    await env.BM_KV?.delete(row.kv_key).catch(() => undefined);
+  }
+  return stored;
 }

@@ -1,6 +1,6 @@
 import { jsonResponse } from '../../_lib/auth';
 import {
-  saveRemoteSignatureToR2,
+  saveRemoteSignatureToKV,
   toCustomerVerifiedAgreement,
 } from '../../_lib/agreements';
 import { generateId } from '../../_lib/crypto';
@@ -60,9 +60,9 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       );
     }
 
-    const storedSig = await saveRemoteSignatureToR2(context.env, agreementRow.id, hirerSignature);
+    const storedSig = await saveRemoteSignatureToKV(context.env, agreementRow.id, hirerSignature);
     if ('error' in storedSig) {
-      return jsonResponse({ error: storedSig.error }, 400);
+      return jsonResponse({ error: storedSig.error }, storedSig.status || 400);
     }
 
     const now = new Date().toISOString();

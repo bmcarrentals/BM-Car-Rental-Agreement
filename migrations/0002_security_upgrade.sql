@@ -97,7 +97,7 @@ CREATE TABLE IF NOT EXISTS customer_sessions (
   FOREIGN KEY (agreement_id) REFERENCES agreements(id) ON DELETE CASCADE
 );
 
--- Agreement signature audit records linked to private R2 assets
+-- Agreement signature audit records linked to private Workers KV assets
 CREATE TABLE IF NOT EXISTS agreement_signatures (
   id TEXT PRIMARY KEY,
   agreement_id TEXT NOT NULL,

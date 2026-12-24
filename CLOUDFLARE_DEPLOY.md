@@ -1,124 +1,95 @@
-# BM Car Rental Agreement — Cloudflare Pages Production Deployment Guide
+# BM Car Rental Agreement — Cloudflare Pages Deployment Guide (Free Plan: D1 + Workers KV)
 
-This guide walks through deploying the **BM Car Rental Agreement** app to **Cloudflare Pages** with:
-- **Cloudflare Pages Functions** (`/functions/api/*`) for authentication, settings, email verification, agreement management, and 2-factor customer signing
-- **Cloudflare D1** (SQLite at the edge) for staff users, sessions, settings, verification codes, customer access links, signatures, agreements, and audit logs
-- **Private Cloudflare R2** (`BM_R2`) for customer signatures, uploaded ID/document photos, and large documents (no public bucket access)
-- **Real Email Delivery** via **Brevo** or **Resend** for 6-digit password change / recovery email codes and 15-minute password reset links
-
----
-
-## 1. Prerequisites
-- A free or paid **Cloudflare** account
-- Your repository pushed to **GitHub** (ensure `data/`, `.wrangler/`, `.dev.vars`, and `*.db`/`*.sqlite*` stay ignored — already configured in `.gitignore`)
-- A **Brevo** (free tier available) or **Resend** account with a verified sender email / domain
-- Node.js 20+ installed locally (only needed if running CLI commands)
+This app runs **100% on the Cloudflare Free plan** — **no R2 subscription, no paid add-ons, and no credit card required**:
+- **Pages Project:** `bm-car-rental-agreement` (`https://bm-car-rental-agreement.pages.dev`)
+- **Cloudflare Pages Functions:** `/functions/api/*` (auth, settings, email OTP, agreements, 2FA customer signing)
+- **Cloudflare D1 (`DB`):** `bm-car-rental-db` (`b0a914fe-2835-409f-baad-3c3fa30fec34`) — stores staff users, sessions, settings, verification codes, customer access links, signatures, agreements, and audit logs
+- **Cloudflare Workers KV (`BM_KV`):** `bm-car-rental-storage` (`282cd8b5eff24636a3447d66ab24c4b8`) — stores private customer signatures and uploaded document images using immutable versioned keys (never publicly exposed)
+- **Real Email Delivery:** Brevo or Resend for 6-digit verification codes and 15-minute password reset links
 
 ---
 
-## 2. Create the Cloudflare D1 Database & Run Migrations
-In the **Cloudflare Dashboard**:
-1. Go to **Storage & Databases → D1 SQL Database → Create**.
-2. Name it **`bm-car-rental-db`** and choose the closest region (e.g., Middle East / Europe).
-3. Copy the **Database ID** (UUID).
-4. Paste it into `wrangler.toml` replacing `REPLACE_WITH_D1_DATABASE_ID`.
+## 1. Run All 3 D1 Database Migrations
+All three migrations are included in `/migrations/` and pre-configured in `wrangler.toml`:
+1. `migrations/0001_init.sql` — core tables (`staff_users`, `staff_sessions`, `agreements`, `agreement_assets`, `auth_rate_limits`)
+2. `migrations/0002_security_upgrade.sql` — settings, email OTP verifications, password resets, 2FA customer access links, customer sessions, signatures, audit logs
+3. `migrations/0003_kv_storage.sql` — migrates asset metadata column from `r2_key` to `kv_key` and adds `storage_version`
 
-### Apply BOTH SQL migrations (`0001_init.sql` and `0002_security_upgrade.sql`)
-**Option A — Cloudflare CLI (recommended):**
+### Option A — Cloudflare CLI (recommended)
 ```bash
 npx wrangler login
 npx wrangler d1 migrations apply bm-car-rental-db --remote
 ```
-**Option B — Cloudflare Dashboard Console:**
-1. Open your D1 database **`bm-car-rental-db` → Console**.
-2. Run the full SQL from `migrations/0001_init.sql`, then run the full SQL from `migrations/0002_security_upgrade.sql`.
-
----
-
-## 3. Create the Private Cloudflare R2 Bucket
-1. In the **Cloudflare Dashboard**, go to **Storage & Databases → R2 Object Storage → Create bucket**.
-2. Name it **`bm-car-rental-private`**.
-3. **Important security step:** Leave **Public Access / r2.dev subdomain DISABLED** and do **not** attach a public custom domain. All files are served strictly through authenticated Pages Function proxies (`/api/agreements/:id/assets/:assetId` for staff, and signature-only `/api/customer/assets/:assetId` for verified customers).
-
----
-
-## 4. Create the Cloudflare Pages Project & Connect GitHub
-1. Go to **Workers & Pages → Create → Pages → Connect to Git**.
-2. Select your GitHub repository.
-3. Configure the **Build settings**:
-   - **Framework preset:** `None` (or `Vite`)
-   - **Build command:** `npm run build`
-   - **Build output directory:** `dist`
-4. Click **Save and Deploy** for the initial build.
-
----
-
-## 5. Bind D1, R2, and Secrets in Cloudflare Pages
-After the first build completes, open your Pages project → **Settings**:
-
-### A. Bindings (`Functions → D1 database bindings` & `R2 bucket bindings`)
-Configure these **exact** variable names for **Production** (and **Preview** if desired):
-- **D1 Database binding:** Variable name `DB` → Database `bm-car-rental-db`
-- **R2 Bucket binding:** Variable name `BM_R2` → Bucket `bm-car-rental-private`
-
-### B. Environment Variables & Secrets (`Variables and Secrets`)
-Generate a random HMAC secret locally first:
+Or using the npm script:
 ```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+npm run cf:migrate:remote
 ```
 
-Add these values for **Production**:
-| Name | Type | Value / Example |
+### Option B — Cloudflare Dashboard Console
+1. Open **Storage & Databases → D1 SQL Database → `bm-car-rental-db` → Console**.
+2. Paste and execute `migrations/0001_init.sql`.
+3. Paste and execute `migrations/0002_security_upgrade.sql`.
+4. Paste and execute `migrations/0003_kv_storage.sql`.
+
+---
+
+## 2. Bind D1 & Workers KV in Cloudflare Pages
+In **Workers & Pages → `bm-car-rental-agreement` → Settings → Bindings** (Production & Preview):
+- **D1 Database binding:**
+  - Variable name: `DB`
+  - Database: `bm-car-rental-db` (`b0a914fe-2835-409f-baad-3c3fa30fec34`)
+- **KV Namespace binding:**
+  - Variable name: `BM_KV`
+  - Namespace: `bm-car-rental-storage` (`282cd8b5eff24636a3447d66ab24c4b8`)
+
+No R2 bucket is required. All files are served exclusively through authenticated backend proxy routes (`/api/agreements/:id/assets/:assetId` for staff, `/api/customer/assets/:assetId` for verified customers).
+
+---
+
+## 3. Configure Secrets & Environment Variables
+In **Pages → `bm-car-rental-agreement` → Settings → Variables and Secrets**, add:
+
+| Name | Type | Example / Notes |
 |---|---|---|
-| `INITIAL_ADMIN_PASSWORD` | **Secret** | Strong initial staff password (10+ chars, upper/lower/number) |
-| `RECOVERY_EMAIL` | **Secret** | Owner's recovery email (used for reset links & OTP codes) |
-| `ACCESS_CODE_SECRET` | **Secret** | 32+ random bytes hex (signs 4-digit customer codes & OTPs with HMAC-SHA256) |
+| `INITIAL_ADMIN_PASSWORD` | **Secret** | Strong initial staff password (10+ chars, upper/lower/number/symbol) |
+| `RECOVERY_EMAIL` | **Secret** | Owner email address for password resets & verification codes |
+| `ACCESS_CODE_SECRET` | **Secret** | Random 32+ byte hex (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) |
 | `EMAIL_PROVIDER` | Text | `brevo` or `resend` |
 | `BREVO_API_KEY` | **Secret** | Your Brevo API key (if using Brevo) |
 | `RESEND_API_KEY` | **Secret** | Your Resend API key (if using Resend) |
-| `EMAIL_FROM` | Text | Verified sender address (e.g., `no-reply@yourdomain.om`) |
+| `EMAIL_FROM` | Text | Verified sender email address |
 | `EMAIL_FROM_NAME` | Text | `BM Car Rental` |
-| `APP_ORIGIN` | Text | `https://bm-car-rental.pages.dev` (or your custom domain) |
-| `SIGN_TOKEN_TTL_HOURS` | Text | `24` (default customer link validity) |
-| `SESSION_TTL_HOURS` | Text | `24` (default staff session timeout) |
+| `APP_ORIGIN` | Text | `https://bm-car-rental-agreement.pages.dev` |
+| `SIGN_TOKEN_TTL_HOURS` | Text | `24` |
+| `SESSION_TTL_HOURS` | Text | `24` |
 
-> **First login tip:** After signing in with `INITIAL_ADMIN_PASSWORD`, open the **Settings (gear icon) → Account & Security** panel to change your password using a 6-digit email verification code. Changing the password immediately invalidates the temporary password banner and all existing sessions.
-
-> **Email security:** If `EMAIL_FROM` or the email provider API key is missing, password resets, password changes, and recovery email changes safely return **503** instead of bypassing verification.
-
-5. Trigger a **Retry deployment** (or push a commit) so all bindings and secrets take effect.
+After saving bindings and secrets, trigger a **Retry deployment** in Cloudflare Pages.
 
 ---
 
-## 6. Migrating Any Legacy Local JSON Data (Optional)
-If you previously stored agreements in a local `data/agreements.json` file during testing, do **not** commit that folder to Git. Export any needed agreements manually and re-enter or import them through the authenticated API (`POST /api/agreements`) using your staff session so assets are securely moved into private R2.
+## 4. Build Settings in Cloudflare Pages
+- **Framework preset:** `None` (or `Vite`)
+- **Build command:** `npm run build`
+- **Build output directory:** `dist`
 
 ---
 
-## 7. Local Wrangler Testing (Optional)
+## 5. Free-Plan Storage Limits & Reliability Notes
+- Signatures are validated to **max 1 MB**; ID/document photos and PDFs to **max 4 MB**.
+- Every upload writes to a **new immutable versioned KV key** (`v1/{folder}/{agreementId}/{assetId}/{randomVersion}.{ext}`), preventing stale overwrites under KV eventual consistency.
+- File reads automatically retry briefly if a newly uploaded object is still propagating across Cloudflare's edge.
+- Oversized uploads return **HTTP 413**; KV quota/rate-limit errors return **HTTP 507** with a clear message.
+- Keep local `data/` excluded from Git (already configured as `/data/` in `.gitignore` so `src/data/` stays tracked!).
+
+---
+
+## 6. Local Wrangler Testing
 ```bash
 cp .dev.vars.example .dev.vars
-# Edit .dev.vars with your local test secrets and email key
+# Edit .dev.vars with test secrets
 
 npm run build
 npm run cf:migrate:local
 npm run cf:dev
 ```
-Open `http://127.0.0.1:8788` to test the exact Cloudflare Pages Functions + local D1 + local R2 runtime.
-
----
-
-## 8. Post-Deployment Security Checklist
-- `GET /api/health` returns `{"ok":true,"storage":"d1+r2"}`.
-- `GET /api/agreements`, `GET /api/settings`, `GET /api/audit-logs` all return **401** when signed out.
-- Sign in on your phone using `INITIAL_ADMIN_PASSWORD`, verify the **Settings** gear icon opens all 4 tabs (*Account & Security*, *Customer Access*, *Company*, *Audit Log*).
-- Change the password in Settings via 6-digit email verification code; confirm all devices are signed out.
-- Test **Forgot Password** from the login screen; verify the reset link works once and expires after 15 minutes.
-- Generate a customer signing link; confirm the modal displays the URL and a **separate 4-digit access code** (code is never inside the URL).
-- Open the signing link in an incognito browser; verify **zero customer/vehicle info** is shown before entering the 4-digit code.
-- Enter a wrong code 5 times; verify the link locks (**423**) for 30 minutes.
-- Regenerate the access code; verify the old link and old code stop working immediately.
-- Enter the valid code, review the contract, sign once, download the 4-page PDF, and confirm trying to re-sign is blocked (**409**).
-- Click **Revoke Access** in Agreement History; verify the customer session is rejected immediately.
-- Confirm **R2 public access** remains **disabled** and `X-Robots-Tag: noindex, nofollow` is present on responses.
-- Back up D1 periodically: `npx wrangler d1 export bm-car-rental-db --remote --output=backup.sql` (store outside Git!).
+Check `GET http://127.0.0.1:8788/api/health` → `{"ok":true,"storage":"d1+kv","kvBound":true}`.

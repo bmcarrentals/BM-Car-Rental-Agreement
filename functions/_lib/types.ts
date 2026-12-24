@@ -1,4 +1,4 @@
-// Minimal Cloudflare Pages / D1 / R2 ambient types so functions typecheck
+// Minimal Cloudflare Pages / D1 / Workers KV ambient types so functions typecheck
 // independently of React DOM types without global conflicts.
 
 export interface D1Meta {
@@ -26,36 +26,41 @@ export interface D1Database {
   exec(query: string): Promise<{ count: number; duration: number }>;
 }
 
-export interface R2HTTPMetadata {
-  contentType?: string;
-  contentDisposition?: string;
-  cacheControl?: string;
+export interface KVGetWithMetadataResult<Value, Metadata = Record<string, unknown>> {
+  value: Value | null;
+  metadata: Metadata | null;
+  cacheStatus?: string | null;
 }
 
-export interface R2ObjectBody {
-  body: ReadableStream<Uint8Array>;
-  size: number;
-  httpMetadata?: R2HTTPMetadata;
-  httpEtag?: string;
-  arrayBuffer(): Promise<ArrayBuffer>;
+export interface KVNamespacePutOptions {
+  expiration?: number;
+  expirationTtl?: number;
+  metadata?: Record<string, unknown>;
 }
 
-export interface R2Bucket {
-  get(key: string): Promise<R2ObjectBody | null>;
+export interface KVNamespace {
+  get(key: string, options: { type: 'arrayBuffer'; cacheTtl?: number }): Promise<ArrayBuffer | null>;
+  get(key: string, type: 'arrayBuffer'): Promise<ArrayBuffer | null>;
+  get(key: string, type: 'text'): Promise<string | null>;
+  getWithMetadata<Metadata = Record<string, unknown>>(
+    key: string,
+    options: { type: 'arrayBuffer'; cacheTtl?: number }
+  ): Promise<KVGetWithMetadataResult<ArrayBuffer, Metadata>>;
+  getWithMetadata<Metadata = Record<string, unknown>>(
+    key: string,
+    type: 'arrayBuffer'
+  ): Promise<KVGetWithMetadataResult<ArrayBuffer, Metadata>>;
   put(
     key: string,
-    value: ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array> | string | Blob,
-    options?: {
-      httpMetadata?: R2HTTPMetadata;
-      customMetadata?: Record<string, string>;
-    }
-  ): Promise<unknown>;
-  delete(keys: string | string[]): Promise<void>;
+    value: string | ArrayBuffer | ArrayBufferView | ReadableStream<Uint8Array>,
+    options?: KVNamespacePutOptions
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
 }
 
 export interface Env {
   DB: D1Database;
-  BM_R2: R2Bucket;
+  BM_KV: KVNamespace;
   /** Required initial temporary admin password (encrypted secret in Cloudflare Pages) */
   INITIAL_ADMIN_PASSWORD?: string;
   /** Legacy alias supported if already configured */
@@ -185,7 +190,8 @@ export interface AssetRow {
   agreement_id: string;
   kind: 'hirer_signature' | 'handover_signature' | 'receipt_signature' | 'doc_image' | 'pdf';
   label: string;
-  r2_key: string;
+  kv_key: string;
+  storage_version?: number;
   content_type: string;
   byte_size: number;
   original_name: string;

@@ -3,7 +3,7 @@ import {
   cleanAgreementPayload,
   hydrateAgreementRow,
   normalizeStatus,
-  offloadBinaryFieldsToR2,
+  offloadBinaryFieldsToKV,
 } from '../../_lib/agreements';
 import { generateId, sanitizeId } from '../../_lib/crypto';
 import { writeAuditLog } from '../../_lib/security';
@@ -104,9 +104,9 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       id: agreementId,
     };
 
-    const offloaded = await offloadBinaryFieldsToR2(context.env, agreementId, merged);
+    const offloaded = await offloadBinaryFieldsToKV(context.env, agreementId, merged);
     if ('error' in offloaded) {
-      return jsonResponse({ error: offloaded.error }, 400);
+      return jsonResponse({ error: offloaded.error }, offloaded.status || 400);
     }
 
     const cleanData = offloaded.data;

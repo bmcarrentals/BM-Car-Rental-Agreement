@@ -1,7 +1,8 @@
 // Web Crypto utilities compatible with Cloudflare Workers / Pages Functions runtime.
 
 const PBKDF2_DEFAULT_ITERATIONS = 100_000;
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_SIGNATURE_BYTES = 1 * 1024 * 1024; // 1 MB max per signature PNG
+export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB max per ID/document upload (KV Free-plan friendly)
 
 const ALLOWED_IMAGE_MIMES: Record<string, string> = {
   'image/png': 'png',
@@ -177,30 +178,41 @@ export interface ParsedDataUrl {
 
 export function parseDataUrl(
   dataUrl: string,
-  allowPdf = false
-): { ok: true; value: ParsedDataUrl } | { ok: false; error: string } {
+  allowPdf = false,
+  maxBytes = MAX_UPLOAD_BYTES
+): { ok: true; value: ParsedDataUrl } | { ok: false; error: string; status?: number } {
   if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
-    return { ok: false, error: 'Invalid data URL' };
+    return { ok: false, error: 'Invalid data URL', status: 400 };
   }
   const match = dataUrl.match(/^data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) {
-    return { ok: false, error: 'Unsupported data URL encoding' };
+    return { ok: false, error: 'Unsupported data URL encoding', status: 400 };
   }
   const contentType = match[1].toLowerCase();
   const allowlist = allowPdf ? ALLOWED_ASSET_MIMES : ALLOWED_IMAGE_MIMES;
   const extension = allowlist[contentType];
   if (!extension) {
-    return { ok: false, error: `Unsupported file type: ${contentType}` };
+    return { ok: false, error: `Unsupported file type: ${contentType}`, status: 400 };
   }
   const b64 = match[2].replace(/\s+/g, '');
+  // Fast pre-check before calling atob() on an oversized payload
+  const estimatedBytes = Math.floor((b64.length * 3) / 4);
+  if (estimatedBytes > maxBytes + 1024) {
+    const mb = (maxBytes / (1024 * 1024)).toFixed(maxBytes % (1024 * 1024) === 0 ? 0 : 1);
+    return { ok: false, error: `File exceeds maximum allowed size (${mb} MB).`, status: 413 };
+  }
   let binary: string;
   try {
     binary = atob(b64);
   } catch {
-    return { ok: false, error: 'Malformed base64 payload' };
+    return { ok: false, error: 'Malformed base64 payload', status: 400 };
   }
-  if (binary.length === 0 || binary.length > MAX_UPLOAD_BYTES) {
-    return { ok: false, error: 'File exceeds maximum allowed size (5 MB)' };
+  if (binary.length === 0) {
+    return { ok: false, error: 'Empty file payload', status: 400 };
+  }
+  if (binary.length > maxBytes) {
+    const mb = (maxBytes / (1024 * 1024)).toFixed(maxBytes % (1024 * 1024) === 0 ? 0 : 1);
+    return { ok: false, error: `File exceeds maximum allowed size (${mb} MB).`, status: 413 };
   }
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
