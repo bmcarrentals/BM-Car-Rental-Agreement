@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bm-navy: #0D2538;
+  --color-bm-navy-deep: #091B29;
+  --color-bm-navy-soft: #17374F;
+  --color-bm-teal: #0B6E5F;
+  --color-bm-teal-hover: #08574B;
+  --color-bm-teal-tint: #E6F2F0;
+  --color-bm-teal-border: #B8DAD4;
+  --color-bm-canvas: #F3F6F8;
+  --color-bm-surface: #FFFFFF;
+  --color-bm-field: #F1F5F9;
+  --color-bm-border: #D5DDE5;
+  --color-bm-muted: #5A6B7B;
+  --font-sans: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  --font-arabic: "Cairo", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-bm-canvas);
+    color: var(--color-bm-navy);
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html[dir="rtl"] {
+    font-family: var(--font-arabic);
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.contract-sheet {
+  font-family: "Plus Jakarta Sans", "Cairo", ui-sans-serif, system-ui, sans-serif;
+  background: #ffffff;
+  color: #0D2538;
+  box-sizing: border-box;
+}
+
+.contract-ar {
+  font-family: "Cairo", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  direction: rtl;
+  unicode-bidi: isolate;
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* Smooth fade-in only for compositor properties */
+@keyframes softReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-soft-reveal {
+  animation: softReveal 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Print / Native Browser Save as PDF: exact 4 A4 pages with crisp vector text */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-root {
+    display: block !important;
+    position: static !important;
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-page {
+    width: 210mm !important;
+    height: 297mm !important;
+    page-break-after: always;
+    break-after: page;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    overflow: hidden !important;
+  }
+
+  .print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-soft-reveal {
+    animation: none;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}

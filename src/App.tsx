@@ -1,0 +1,1957 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCopy,
+  Copy,
+  Download,
+  ExternalLink,
+  FilePlus2,
+  FileText,
+  Link2,
+  Loader2,
+  MessageCircle,
+  Printer,
+  RotateCcw,
+  Save,
+  Trash2,
+  Undo2,
+} from 'lucide-react';
+import { BmLogo } from './components/BmLogo';
+import { ContractDocument } from './components/ContractDocument';
+import { VehicleDamageDiagram } from './components/VehicleDamageDiagram';
+import { SignaturePad } from './components/SignaturePad';
+import { AgreementsHistory } from './components/AgreementsHistory';
+import { RemoteSignView } from './components/RemoteSignView';
+import { SelectWithOther } from './components/SelectWithOther';
+import { COMPANY_INFO, FLEET_PRESETS } from './data/contractTerms';
+import {
+  COUNTRIES,
+  OMAN_LOCATIONS,
+  OMAN_PLATE_CODES,
+  TIME_HOURS,
+  TIME_MINUTES,
+  VEHICLE_COLOURS,
+} from './data/options';
+import { t } from './i18n/translations';
+import {
+  addDaysIso,
+  calcDaysBetween,
+  computeAgreementTotals,
+  createEmptyAgreement,
+  formatDisplayDate,
+  formatOmr,
+  type Language,
+  type LeftDocOption,
+  type RatePlan,
+  type RentalAgreement,
+} from './types/agreement';
+import {
+  clearDraftLocally,
+  deleteAgreementRecord,
+  fetchAgreements,
+  getNextAgreementNumber,
+  loadDraftLocally,
+  saveAgreementRecord,
+  saveDraftLocally,
+} from './utils/storage';
+import { exportContractPagesToPdf } from './utils/pdfExport';
+
+type AppView = 'wizard' | 'history';
+
+function InputLabel({
+  children,
+  required,
+}: {
+  children: React.ReactNode;
+  required?: boolean;
+}) {
+  return (
+    <label className="block text-sm font-semibold text-bm-navy mb-1.5">
+      {children}
+      {required && <span className="text-red-600 ms-1">*</span>}
+    </label>
+  );
+}
+
+const inputCls =
+  'w-full h-11 px-3.5 rounded-xl border border-bm-border bg-white text-sm text-bm-navy placeholder:text-bm-muted/65 focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal transition-colors';
+
+const monoInputCls = `${inputCls} font-mono tabular-nums`;
+
+export default function App() {
+  const signTokenFromUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '';
+    return new URLSearchParams(window.location.search).get('sign') || '';
+  }, []);
+
+  if (signTokenFromUrl) {
+    return <RemoteSignView token={signTokenFromUrl} />;
+  }
+
+  return <MainAgreementApp />;
+}
+
+function MainAgreementApp() {
+  const [lang, setLang] = useState<Language>('en');
+  const [view, setView] = useState<AppView>('wizard');
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [previewPage, setPreviewPage] = useState<number>(1);
+  const [agreements, setAgreements] = useState<RentalAgreement[]>([]);
+  const [agreement, setAgreement] = useState<RentalAgreement>(() => {
+    const savedDraft = loadDraftLocally();
+    if (savedDraft) return savedDraft;
+    return createEmptyAgreement('0219');
+  });
+
+  const [saving, setSaving] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+  const [formError, setFormError] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const captureRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const copy = t(lang);
+  const isAr = lang === 'ar';
+  const totals = useMemo(() => computeAgreementTotals(agreement), [agreement]);
+
+  useEffect(() => {
+    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
+    document.documentElement.lang = isAr ? 'ar' : 'en';
+  }, [isAr]);
+
+  useEffect(() => {
+    let mounted = true;
+    fetchAgreements().then((list) => {
+      if (!mounted) return;
+      setAgreements(list);
+      const hasDraft = Boolean(loadDraftLocally());
+      if (!hasDraft && list.length > 0) {
+        setAgreement((prev) => ({
+          ...prev,
+          agreementNumber: getNextAgreementNumber(list),
+        }));
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      saveDraftLocally(agreement);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [agreement]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const showToast = (text: string, tone: 'ok' | 'err' = 'ok') => {
+    setToast({ text, tone });
+  };
+
+  const update = <K extends keyof RentalAgreement>(key: K, value: RentalAgreement[K]) => {
+    setFormError('');
+    setAgreement((prev) => {
+      const next = { ...prev, [key]: value };
+      if (key === 'renterName') {
+        if (!prev.hirerName || prev.hirerName === prev.renterName) {
+          next.hirerName = String(value);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleDatesChange = (fromDate: string, toDate: string) => {
+    const days = calcDaysBetween(fromDate, toDate);
+    setAgreement((prev) => ({
+      ...prev,
+      fromDate,
+      toDate,
+      dateOut: fromDate,
+      dateOfReturn: toDate,
+      totalDays: days || prev.totalDays,
+    }));
+  };
+
+  const handleDaysChange = (rawDays: string) => {
+    const parsed = Math.max(1, parseInt(rawDays, 10) || 1);
+    setAgreement((prev) => {
+      const toDate = addDaysIso(prev.fromDate, parsed);
+      return {
+        ...prev,
+        totalDays: parsed,
+        toDate,
+        dateOfReturn: toDate,
+      };
+    });
+  };
+
+  const handleSelectVehiclePreset = (vehicleName: string) => {
+    const preset = FLEET_PRESETS.find((v) => v.name === vehicleName);
+    if (!preset) {
+      update('typeOfVehicle', vehicleName);
+      return;
+    }
+    setAgreement((prev) => ({
+      ...prev,
+      typeOfVehicle: preset.name,
+      vehicleClass: preset.vehicleClass,
+      perDayOmr: preset.defaultDailyOmr,
+      perWeekOmr: preset.defaultWeeklyOmr,
+      perMonthOmr: preset.defaultMonthlyOmr,
+    }));
+  };
+
+  const handleAddDamageMarker = (x: number, y: number) => {
+    setAgreement((prev) => ({
+      ...prev,
+      damageMarkers: [
+        ...prev.damageMarkers,
+        {
+          id: `dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          x,
+          y,
+          type: 'scratch',
+        },
+      ],
+    }));
+  };
+
+  const handleRemoveDamageMarker = (id: string) => {
+    setAgreement((prev) => ({
+      ...prev,
+      damageMarkers: prev.damageMarkers.filter((m) => m.id !== id),
+    }));
+  };
+
+  const handleUndoMarker = () => {
+    setAgreement((prev) => ({
+      ...prev,
+      damageMarkers: prev.damageMarkers.slice(0, -1),
+    }));
+  };
+
+  const persistAgreement = async (statusOverride?: RentalAgreement['status']) => {
+    setSaving(true);
+    const derivedStatus: RentalAgreement['status'] =
+      statusOverride ||
+      (agreement.status === 'returned'
+        ? 'returned'
+        : agreement.hirerSignature
+          ? 'signed'
+          : 'draft');
+    const saved = await saveAgreementRecord({
+      ...agreement,
+      sameAsRenter: false,
+      hirerName: agreement.hirerName || agreement.renterName,
+      status: derivedStatus,
+    });
+    setAgreement(saved);
+    setAgreements((prev) => {
+      const rest = prev.filter((item) => item.id !== saved.id);
+      return [saved, ...rest];
+    });
+    setSaving(false);
+    return saved;
+  };
+
+  const handleSaveDraft = async () => {
+    await persistAgreement();
+    showToast(`${copy.saved} · #${agreement.agreementNumber}`);
+  };
+
+  const handleGoStep = async (target: 1 | 2 | 3 | 4) => {
+    if (target > step) {
+      if (step === 1 && !agreement.renterName.trim()) {
+        setFormError(copy.requiredName);
+        return;
+      }
+      if (step === 2 && !agreement.typeOfVehicle.trim()) {
+        setFormError(copy.requiredVehicle);
+        return;
+      }
+    }
+    setFormError('');
+    setStep(target);
+    if (target === 4) {
+      await persistAgreement();
+    } else if (target >= 1 && target <= 3) {
+      setPreviewPage(target);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStartNew = () => {
+    const nextNum = getNextAgreementNumber(agreements);
+    const fresh = createEmptyAgreement(nextNum);
+    clearDraftLocally();
+    setAgreement({ ...fresh, sameAsRenter: false });
+    setStep(1);
+    setPreviewPage(1);
+    setView('wizard');
+    setFormError('');
+  };
+
+  const handleOpenAgreement = (item: RentalAgreement) => {
+    setAgreement({ ...item, sameAsRenter: false });
+    setView('wizard');
+    setStep(item.hirerSignature ? 4 : 1);
+    setPreviewPage(1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCheckIn = (item: RentalAgreement) => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    setAgreement({
+      ...item,
+      sameAsRenter: false,
+      dateOfReturn: item.dateOfReturn || todayIso,
+      inChargeReceiptDate: item.inChargeReceiptDate || todayIso,
+    });
+    setView('wizard');
+    setStep(2);
+    setPreviewPage(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDuplicate = async (item: RentalAgreement) => {
+    const nextNum = getNextAgreementNumber(agreements);
+    const now = new Date().toISOString();
+    const copyItem: RentalAgreement = {
+      ...item,
+      id: `agr_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      signToken: Math.random().toString(36).slice(2, 10) + Date.now().toString(36),
+      agreementNumber: nextNum,
+      status: 'draft',
+      sameAsRenter: false,
+      hirerSignature: '',
+      inChargeReceiptSignature: '',
+      inChargeReceiptDate: '',
+      createdAt: now,
+      updatedAt: now,
+      signedAt: undefined,
+    };
+    const saved = await saveAgreementRecord(copyItem);
+    setAgreements((prev) => [saved, ...prev]);
+    setAgreement(saved);
+    setView('wizard');
+    setStep(1);
+    showToast(`#${saved.agreementNumber} created`);
+  };
+
+  const handleDelete = async (id: string) => {
+    await deleteAgreementRecord(id);
+    setAgreements((prev) => prev.filter((item) => item.id !== id));
+    if (agreement.id === id) {
+      handleStartNew();
+    }
+    showToast(isAr ? 'تم حذف العقد' : 'Agreement deleted');
+  };
+
+  const handleMarkReturned = async (item: RentalAgreement) => {
+    const updated: RentalAgreement = {
+      ...item,
+      status: 'returned',
+      inChargeReceiptDate: item.inChargeReceiptDate || new Date().toISOString().slice(0, 10),
+    };
+    const saved = await saveAgreementRecord(updated);
+    setAgreements((prev) => prev.map((a) => (a.id === saved.id ? saved : a)));
+    showToast(`#${saved.agreementNumber} · ${copy.returned}`);
+  };
+
+  const getExpiryWarning = (dateStr: string): string => {
+    if (!dateStr) return '';
+    const today = new Date().toISOString().slice(0, 10);
+    if (dateStr < today) return copy.alreadyExpired;
+    if (agreement.toDate && dateStr < agreement.toDate) return copy.expiresWarning;
+    return '';
+  };
+
+  const countryOptions = useMemo(
+    () =>
+      COUNTRIES.map((c) => ({
+        value: c.nameEn,
+        label: `${c.flag} ${isAr ? c.nameAr : c.nameEn}`,
+      })),
+    [isAr]
+  );
+
+  const nationalityOptions = useMemo(
+    () =>
+      COUNTRIES.map((c) => ({
+        value: c.nationalityEn,
+        label: `${c.flag} ${isAr ? c.nationalityAr : c.nationalityEn}`,
+      })),
+    [isAr]
+  );
+
+  const locationOptions = useMemo(
+    () =>
+      OMAN_LOCATIONS.map((loc) => ({
+        value: loc.value,
+        label: isAr ? loc.labelAr : loc.labelEn,
+      })),
+    [isAr]
+  );
+
+  const colourOptions = useMemo(
+    () =>
+      VEHICLE_COLOURS.map((col) => ({
+        value: col.value,
+        label: isAr ? col.labelAr : col.labelEn,
+      })),
+    [isAr]
+  );
+
+  const splitTime = (val: string) => {
+    const [h, m] = (val || '10:00').split(':');
+    const hour = TIME_HOURS.includes(h) ? h : '10';
+    const minute = TIME_MINUTES.includes(m) ? m : '00';
+    return { hour, minute };
+  };
+
+  const splitPlate = (raw: string) => {
+    const parts = (raw || '').trim().split(/\s+/);
+    if (parts.length >= 2 && OMAN_PLATE_CODES.includes(parts[0].toUpperCase())) {
+      return { code: parts[0].toUpperCase(), digits: parts.slice(1).join(' ') };
+    }
+    return { code: '', digits: raw || '' };
+  };
+
+  const buildSigningUrl = (target: RentalAgreement) => {
+    const base = window.location.origin + window.location.pathname;
+    return `${base}?sign=${encodeURIComponent(target.signToken)}`;
+  };
+
+  const handleCopySigningLink = async () => {
+    const saved = await persistAgreement(
+      agreement.hirerSignature ? 'signed' : 'awaiting_signature'
+    );
+    const url = buildSigningUrl(saved);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      showToast(isAr ? 'تم نسخ رابط التوقيع' : 'Signing link copied');
+      window.setTimeout(() => setCopiedLink(false), 2400);
+    } catch {
+      showToast(url, 'ok');
+    }
+  };
+
+  const handleCopySummary = async () => {
+    const signUrl = buildSigningUrl(agreement);
+    const text = isAr
+      ? `بن محمد لتأجير السيارات — عقد #${agreement.agreementNumber}\nالمستأجر: ${agreement.renterName || '—'}\nالهاتف: ${agreement.countryCode} ${agreement.telephone}\nالسيارة: ${agreement.typeOfVehicle} (${agreement.plateNumber || '—'})\nالفترة: ${formatDisplayDate(agreement.fromDate)} → ${formatDisplayDate(agreement.toDate)}\nالمجموع: ${formatOmr(totals.grandTotalOmr)} ر.ع | المتبقي: ${formatOmr(totals.balanceOmr)} ر.ع\nرابط التوقيع: ${signUrl}`
+      : `${COMPANY_INFO.nameEn} — No. ${agreement.agreementNumber}\nRenter: ${agreement.renterName || '—'}\nTel: ${agreement.countryCode} ${agreement.telephone}\nVehicle: ${agreement.typeOfVehicle} (${agreement.plateNumber || '—'})\nPeriod: ${formatDisplayDate(agreement.fromDate)} – ${formatDisplayDate(agreement.toDate)}\nTotal: ${formatOmr(totals.grandTotalOmr)} OMR | Balance: ${formatOmr(totals.balanceOmr)} OMR\nSign link: ${signUrl}`;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // ignore clipboard errors
+    }
+    showToast(copy.summaryCopied);
+  };
+
+  const buildWhatsAppHref = (target: RentalAgreement) => {
+    const targetTotals = computeAgreementTotals(target);
+    const phoneDigits = `${target.countryCode}${target.telephone}`.replace(/\D/g, '');
+    const signUrl = buildSigningUrl(target);
+    const msg = isAr
+      ? `مرحباً ${target.renterName || ''}،\nتفاصيل عقد تأجير السيارة من بن محمد لتأجير السيارات:\nرقم العقد: #${target.agreementNumber}\nالسيارة: ${target.typeOfVehicle} (${target.plateNumber})\nالفترة: ${formatDisplayDate(target.fromDate)} إلى ${formatDisplayDate(target.toDate)}\nالمجموع: ${formatOmr(targetTotals.grandTotalOmr)} ر.ع\n\nيرجى مراجعة العقد والتوقيع عبر الرابط:\n${signUrl}`
+      : `Hello ${target.renterName || ''},\nYour car rental agreement from ${COMPANY_INFO.nameEn}:\nNo.: ${target.agreementNumber}\nVehicle: ${target.typeOfVehicle} (${target.plateNumber})\nPeriod: ${formatDisplayDate(target.fromDate)} – ${formatDisplayDate(target.toDate)}\nTotal: ${formatOmr(targetTotals.grandTotalOmr)} OMR\n\nPlease review and sign your agreement here:\n${signUrl}`;
+    const encoded = encodeURIComponent(msg);
+    return phoneDigits ? `https://wa.me/${phoneDigits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+  };
+
+  const handleDownloadPdf = async () => {
+    setExportingPdf(true);
+    try {
+      await persistAgreement();
+      await new Promise((r) => window.requestAnimationFrame(() => window.requestAnimationFrame(r)));
+      const pages = captureRefs.current.filter((el): el is HTMLDivElement => Boolean(el));
+      const filename = `BM-Car-Rental-Agreement-${agreement.agreementNumber || '0000'}.pdf`;
+      await exportContractPagesToPdf(pages, filename);
+      showToast(`${filename} downloaded`);
+    } catch (err) {
+      console.error(err);
+      showToast(
+        isAr
+          ? 'تعذر إنشاء ملف PDF، جرب خيار الطباعة / حفظ PDF.'
+          : 'Could not generate PDF directly. Please try Print / Save PDF.',
+        'err'
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    await persistAgreement();
+    window.print();
+  };
+
+  const handleShareFromHistory = async (item: RentalAgreement) => {
+    const saved = await saveAgreementRecord({
+      ...item,
+      status: item.hirerSignature ? item.status : 'awaiting_signature',
+    });
+    const href = buildWhatsAppHref(saved);
+    const link = document.createElement('a');
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.click();
+  };
+
+  return (
+    <div className="min-h-screen bg-bm-canvas text-bm-navy flex flex-col overflow-x-hidden">
+      {/* Compact Top Bar (56px, zero mobile overflow) */}
+      <header className="no-print sticky top-0 z-30 h-14 bg-bm-navy text-white border-b border-white/10">
+        <div className="max-w-7xl mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-3 md:gap-8 min-w-0">
+          <button
+            type="button"
+            onClick={() => setView('wizard')}
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 cursor-pointer"
+          >
+            <BmLogo variant="onDark" className="h-6 sm:h-7 w-auto shrink-0" />
+            <span className="text-[15px] sm:text-base font-bold tracking-tight text-white truncate">
+              {copy.appName}
+            </span>
+          </button>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
+            <button
+              type="button"
+              onClick={() => setView('wizard')}
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer ${
+                view === 'wizard'
+                  ? 'text-white border-b-2 border-amber-300'
+                  : 'text-slate-300 hover:text-white border-b-2 border-transparent'
+              }`}
+            >
+              {copy.newAgreement}
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('history')}
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer ${
+                view === 'history'
+                  ? 'text-white border-b-2 border-amber-300'
+                  : 'text-slate-300 hover:text-white border-b-2 border-transparent'
+              }`}
+            >
+              {copy.agreements}
+            </button>
+          </nav>
+
+          <div className="shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadPdf}
+              disabled={exportingPdf}
+              className="inline-flex items-center gap-1.5 h-9 px-3 sm:px-4 rounded-lg bg-bm-teal hover:bg-bm-teal-hover text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">{copy.downloadPdf}</span>
+              <span className="sm:hidden">PDF</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="no-print flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 md:pb-10">
+        {view === 'history' ? (
+          <AgreementsHistory
+            agreements={agreements}
+            lang={lang}
+            onOpen={handleOpenAgreement}
+            onCheckIn={handleCheckIn}
+            onDuplicate={handleDuplicate}
+            onDelete={handleDelete}
+            onMarkReturned={handleMarkReturned}
+            onCreateNew={handleStartNew}
+            onShareWhatsApp={handleShareFromHistory}
+          />
+        ) : (
+          <div className="space-y-5">
+            {/* Workspace Header + EN / العربية toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-bm-navy tracking-tight">
+                  {step === 1
+                    ? copy.newAgreement
+                    : step === 2
+                      ? copy.vehicleAndRental
+                      : step === 3
+                        ? copy.vehicleInspection
+                        : copy.agreementReady}
+                </h1>
+                <p className="text-xs sm:text-sm text-bm-muted mt-0.5 tabular-nums">
+                  {copy.stepOf(step, 4)} · No. {agreement.agreementNumber}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div
+                  className="inline-flex items-center p-0.5 rounded-full border border-bm-teal bg-white"
+                  role="group"
+                  aria-label="Language switch"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setLang('en')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      lang === 'en' ? 'bg-bm-teal text-white' : 'text-bm-navy hover:text-bm-teal'
+                    }`}
+                  >
+                    EN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLang('ar')}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      lang === 'ar' ? 'bg-bm-teal text-white' : 'text-bm-navy hover:text-bm-teal'
+                    }`}
+                  >
+                    العربية
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  disabled={saving}
+                  className="hidden sm:inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-bm-border bg-white text-xs font-semibold text-bm-navy hover:border-bm-teal hover:text-bm-teal transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{saving ? '...' : copy.saveDraft}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 4-Step Progress Stepper */}
+            <nav
+              aria-label="Agreement steps"
+              className="bg-white rounded-2xl border border-bm-border px-3 py-3 sm:px-6"
+            >
+              <ol className="grid grid-cols-4 items-center relative">
+                {[1, 2, 3, 4].map((num, idx) => {
+                  const s = num as 1 | 2 | 3 | 4;
+                  const isActive = step === s;
+                  const isDone = step > s || (s === 4 && Boolean(agreement.hirerSignature));
+                  return (
+                    <li key={num} className="relative flex flex-col items-center">
+                      {idx < 3 && (
+                        <span
+                          aria-hidden="true"
+                          className={`absolute top-4 start-1/2 w-full h-[2px] ${
+                            step > num ? 'bg-bm-teal' : 'bg-slate-200'
+                          }`}
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleGoStep(s)}
+                        className="relative z-10 flex flex-col items-center gap-1.5 cursor-pointer group"
+                      >
+                        <span
+                          className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold tabular-nums transition-colors ${
+                            isActive
+                              ? 'bg-bm-teal text-white ring-4 ring-bm-teal/15'
+                              : isDone
+                                ? 'bg-bm-teal text-white'
+                                : 'bg-slate-200 text-bm-navy group-hover:bg-slate-300'
+                          }`}
+                        >
+                          {isDone && !isActive ? <Check className="w-4 h-4" /> : num}
+                        </span>
+                        <span
+                          className={`text-[11px] sm:text-xs font-semibold whitespace-nowrap ${
+                            isActive ? 'text-bm-teal' : 'text-bm-navy'
+                          }`}
+                        >
+                          {copy.steps[idx]}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </nav>
+
+            {formError && (
+              <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-medium text-red-800">
+                {formError}
+              </div>
+            )}
+
+            {step < 4 ? (
+              <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] gap-6 items-start">
+                {/* FORM COLUMN — ONLY exact fields from the customer's attached contract scan */}
+                <div className="bg-white rounded-2xl border border-bm-border p-4 sm:p-6 space-y-6 animate-soft-reveal">
+                  {step === 1 && (
+                    <>
+                      {/* Renter & Driver */}
+                      <section className="space-y-4">
+                        <div className="flex items-center justify-between border-b border-bm-border/70 pb-2">
+                          <h2 className="text-base font-bold text-bm-navy">
+                            {isAr ? 'بيانات المستأجر والسائق' : 'Renter & Driver'}
+                          </h2>
+                          <span className="text-xs text-bm-muted font-mono tabular-nums">
+                            No. {agreement.agreementNumber}
+                          </span>
+                        </div>
+
+                        <div className="max-w-[200px]">
+                          <InputLabel>{isAr ? 'رقم العقد' : 'No.'}</InputLabel>
+                          <input
+                            type="text"
+                            value={agreement.agreementNumber}
+                            onChange={(e) => update('agreementNumber', e.target.value)}
+                            className={monoInputCls}
+                            placeholder="0219"
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <InputLabel required>{isAr ? 'اسم المستأجر' : 'Rented Name'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.renterName}
+                              onChange={(e) => update('renterName', e.target.value)}
+                              className={inputCls}
+                              placeholder={isAr ? 'أحمد الراشدي' : 'Ahmed Al Rashdi'}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'اسم السائق' : 'Driver Name'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.driverName}
+                              onChange={(e) => update('driverName', e.target.value)}
+                              className={inputCls}
+                              placeholder={isAr ? 'اسم السائق' : 'Driver name'}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'العنوان' : 'Address'}</InputLabel>
+                            <SelectWithOther
+                              value={agreement.address}
+                              onChange={(val) => update('address', val)}
+                              options={locationOptions}
+                              placeholder={copy.selectCity}
+                              otherLabel={copy.otherCustom}
+                              ariaLabel={copy.address}
+                            />
+                          </div>
+
+                          <div>
+                            <InputLabel required>{isAr ? 'هاتف' : 'Tel'}</InputLabel>
+                            <div className="flex items-center gap-2" dir="ltr">
+                              <select
+                                value={agreement.countryCode}
+                                onChange={(e) => update('countryCode', e.target.value)}
+                                aria-label="Country code"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-semibold text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 focus:border-bm-teal shrink-0 w-[118px] sm:w-[130px]"
+                              >
+                                {COUNTRIES.map((c) => (
+                                  <option key={c.iso} value={c.dialCode}>
+                                    {c.flag} {c.dialCode} ({c.iso})
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="tel"
+                                value={agreement.telephone}
+                                onChange={(e) => update('telephone', e.target.value)}
+                                className={`${monoInputCls} min-w-0 flex-1`}
+                                placeholder="9123 4567"
+                              />
+                            </div>
+                            {agreement.countryCode === '+968' &&
+                              agreement.telephone.trim() !== '' &&
+                              agreement.telephone.replace(/\D/g, '').length !== 8 && (
+                                <p className="text-xs text-amber-700 mt-1 flex items-center gap-1">
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{copy.omanPhoneHint}</span>
+                                </p>
+                              )}
+                          </div>
+                        </div>
+
+                        <div>
+                          <InputLabel>{isAr ? 'عنوان العمل' : 'Job / Address'}</InputLabel>
+                          <input
+                            type="text"
+                            value={agreement.jobWorkAddress}
+                            onChange={(e) => update('jobWorkAddress', e.target.value)}
+                            className={inputCls}
+                          />
+                        </div>
+                      </section>
+
+                      {/* Driving Licence */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'رخصة قيادة' : 'Driving Licence'}
+                        </h2>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'رخصة قيادة رقم' : 'Licence No'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.licenceNo}
+                              onChange={(e) => update('licenceNo', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="DL1234567"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'مكان الإصدار' : 'Place of Issue'}</InputLabel>
+                            <SelectWithOther
+                              value={agreement.licencePlaceOfIssue}
+                              onChange={(val) => update('licencePlaceOfIssue', val)}
+                              options={countryOptions}
+                              placeholder={copy.selectCountry}
+                              otherLabel={copy.otherCustom}
+                              ariaLabel="Licence Place of Issue"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ الإصدار' : 'Date of Issue'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.licenceDateOfIssue}
+                              onChange={(e) => update('licenceDateOfIssue', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ الإنتهاء' : 'Exp. Date'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.licenceExpiryDate}
+                              onChange={(e) => update('licenceExpiryDate', e.target.value)}
+                              className={monoInputCls}
+                            />
+                            {getExpiryWarning(agreement.licenceExpiryDate) && (
+                              <p className="text-xs text-red-700 mt-1 flex items-center gap-1 font-medium">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{getExpiryWarning(agreement.licenceExpiryDate)}</span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Passport & ID Details */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'بيانات جواز السفر والبطاقة الشخصية' : 'Passport & ID Details'}
+                        </h2>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'الجنسية' : 'Nationality'}</InputLabel>
+                            <SelectWithOther
+                              value={agreement.nationality}
+                              onChange={(val) => {
+                                update('nationality', val);
+                                const matched = COUNTRIES.find((c) => c.nationalityEn === val);
+                                if (matched && !agreement.telephone.trim()) {
+                                  update('countryCode', matched.dialCode);
+                                }
+                              }}
+                              options={nationalityOptions}
+                              placeholder={copy.selectNationality}
+                              otherLabel={copy.otherCustom}
+                              ariaLabel="Nationality"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'رقم البطاقة الشخصية' : 'ID / Civil Card No'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.idCivilCardNo}
+                              onChange={(e) => update('idCivilCardNo', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'رقم الجواز' : 'Passport No'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.passportNo}
+                              onChange={(e) => update('passportNo', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'مكان الإصدار' : 'Place of Issue'}</InputLabel>
+                            <SelectWithOther
+                              value={agreement.passportPlaceOfIssue}
+                              onChange={(val) => update('passportPlaceOfIssue', val)}
+                              options={countryOptions}
+                              placeholder={copy.selectCountry}
+                              otherLabel={copy.otherCustom}
+                              ariaLabel="Passport Place of Issue"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ الإنتهاء (الجواز)' : 'Date of Expiry (Passport)'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.passportExpiryDate}
+                              onChange={(e) => update('passportExpiryDate', e.target.value)}
+                              className={monoInputCls}
+                            />
+                            {getExpiryWarning(agreement.passportExpiryDate) && (
+                              <p className="text-xs text-red-700 mt-1 flex items-center gap-1 font-medium">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{getExpiryWarning(agreement.passportExpiryDate)}</span>
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'رقم التأشيرة' : 'Visa No'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.visaNo}
+                              onChange={(e) => update('visaNo', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ إنتهاء التأشيرة' : 'Date of Expiry (Visa)'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.visaExpiryDate}
+                              onChange={(e) => update('visaExpiryDate', e.target.value)}
+                              className={monoInputCls}
+                            />
+                            {getExpiryWarning(agreement.visaExpiryDate) && (
+                              <p className="text-xs text-red-700 mt-1 flex items-center gap-1 font-medium">
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>{getExpiryWarning(agreement.visaExpiryDate)}</span>
+                              </p>
+                            )}
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ الميلاد' : 'Date of Birth'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.dateOfBirth}
+                              onChange={(e) => update('dateOfBirth', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                        </div>
+                      </section>
+                    </>
+                  )}
+
+                  {step === 2 && (
+                    <>
+                      {/* Car Details */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'بيانات السيارة' : 'Car Details'}
+                        </h2>
+
+                        <div>
+                          <InputLabel>{copy.quickSelectVehicle}</InputLabel>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) handleSelectVehiclePreset(e.target.value);
+                            }}
+                            className={inputCls}
+                          >
+                            <option value="">{copy.quickSelectVehicle}</option>
+                            {FLEET_PRESETS.map((v) => (
+                              <option key={v.name} value={v.name}>
+                                {v.name} — {v.defaultDailyOmr} OMR/day ({v.vehicleClass === '4wd' ? '4WD' : 'Salon'})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div className="sm:col-span-2">
+                            <InputLabel required>{isAr ? 'نوع السيارة' : 'Type of vehicle'}</InputLabel>
+                            <input
+                              type="text"
+                              value={agreement.typeOfVehicle}
+                              onChange={(e) => update('typeOfVehicle', e.target.value)}
+                              className={inputCls}
+                              placeholder="Toyota Camry"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'لون السيارة' : 'Colour of vehicle'}</InputLabel>
+                            <SelectWithOther
+                              value={agreement.colour}
+                              onChange={(val) => update('colour', val)}
+                              options={colourOptions}
+                              placeholder={copy.selectColour}
+                              otherLabel={copy.otherCustom}
+                              ariaLabel="Colour of vehicle"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'رقم اللوحة' : 'Plate number'}</InputLabel>
+                            <div className="flex gap-2" dir="ltr">
+                              <select
+                                aria-label={copy.plateCode}
+                                value={splitPlate(agreement.plateNumber).code}
+                                onChange={(e) => {
+                                  const { digits } = splitPlate(agreement.plateNumber);
+                                  const nextCode = e.target.value;
+                                  update('plateNumber', nextCode ? `${nextCode} ${digits}`.trim() : digits);
+                                }}
+                                className="h-11 px-2.5 rounded-xl border border-bm-border bg-white text-sm font-mono font-bold text-bm-navy focus:outline-none focus:ring-2 focus:ring-bm-teal/30 shrink-0"
+                              >
+                                <option value="">{copy.plateCode}</option>
+                                {OMAN_PLATE_CODES.map((code) => (
+                                  <option key={code} value={code}>
+                                    {code}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={splitPlate(agreement.plateNumber).digits}
+                                onChange={(e) => {
+                                  const { code } = splitPlate(agreement.plateNumber);
+                                  const nextDigits = e.target.value;
+                                  update('plateNumber', code ? `${code} ${nextDigits}`.trim() : nextDigits);
+                                }}
+                                className={`${monoInputCls} min-w-0 flex-1`}
+                                placeholder="45678"
+                              />
+                            </div>
+                          </div>
+
+                          <div>
+                            <InputLabel>{copy.vehicleClass}</InputLabel>
+                            <select
+                              value={agreement.vehicleClass}
+                              onChange={(e) =>
+                                update('vehicleClass', e.target.value as 'salon' | '4wd')
+                              }
+                              className={inputCls}
+                            >
+                              <option value="salon">{copy.salonRate}</option>
+                              <option value="4wd">{copy.fourWdRate}</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                          <div className="space-y-2">
+                            <span className="text-xs font-semibold text-bm-muted block">
+                              {isAr ? 'التأمين' : 'Insurance'}
+                            </span>
+                            <div className="flex flex-wrap gap-3">
+                              {(
+                                [
+                                  ['insuranceFullCover', isAr ? 'التغطية الشاملة' : 'Full Cover'],
+                                  ['insuranceThirdParty', isAr ? 'طرف ثالث' : '3rd Party'],
+                                  ['insuranceFull', isAr ? 'تأمين شامل' : 'Full insurance'],
+                                ] as const
+                              ).map(([field, label]) => (
+                                <label
+                                  key={field}
+                                  className="inline-flex items-center gap-2 text-sm text-bm-navy cursor-pointer min-h-[36px]"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={agreement[field]}
+                                    onChange={(e) => update(field, e.target.checked)}
+                                    className="w-4 h-4 accent-bm-teal"
+                                  />
+                                  <span>{label}</span>
+                                </label>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <span className="text-xs font-semibold text-bm-muted block">
+                              {copy.areaAllowed}
+                            </span>
+                            <div className="flex flex-wrap gap-4">
+                              <label className="inline-flex items-center gap-2 text-sm text-bm-navy cursor-pointer min-h-[36px]">
+                                <input
+                                  type="checkbox"
+                                  checked={agreement.zoneOman}
+                                  onChange={(e) => update('zoneOman', e.target.checked)}
+                                  className="w-4 h-4 accent-bm-teal"
+                                />
+                                <span>{copy.oman}</span>
+                              </label>
+                              <label className="inline-flex items-center gap-2 text-sm text-bm-navy cursor-pointer min-h-[36px]">
+                                <input
+                                  type="checkbox"
+                                  checked={agreement.zoneUAE}
+                                  onChange={(e) => update('zoneUAE', e.target.checked)}
+                                  className="w-4 h-4 accent-bm-teal"
+                                />
+                                <span>{copy.uae}</span>
+                              </label>
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Rate Applicable */}
+                      <section className="space-y-4">
+                        <div className="flex items-center justify-between border-b border-bm-border/70 pb-2">
+                          <h2 className="text-base font-bold text-bm-navy">
+                            {isAr ? 'سعر الإيجار' : 'Rate Applicable'}
+                          </h2>
+                          <div className="inline-flex p-0.5 rounded-lg bg-slate-200/70">
+                            {(['daily', 'weekly', 'monthly'] as RatePlan[]).map((plan) => (
+                              <button
+                                key={plan}
+                                type="button"
+                                onClick={() => update('ratePlan', plan)}
+                                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                                  agreement.ratePlan === plan
+                                    ? 'bg-white text-bm-navy shadow-sm'
+                                    : 'text-bm-muted hover:text-bm-navy'
+                                }`}
+                              >
+                                {copy[plan]}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'السعر اليومي' : 'Per Day (O.R.)'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.perDayOmr}
+                              onChange={(e) => update('perDayOmr', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="30.000"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'السعر الأسبوعي' : 'Per Week (O.R.)'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.perWeekOmr}
+                              onChange={(e) => update('perWeekOmr', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="180.000"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'السعر الشهري' : 'Per Month (O.R.)'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.perMonthOmr}
+                              onChange={(e) => update('perMonthOmr', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="600.000"
+                            />
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Rent Period */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'مدة التأجير' : 'Rent Period'}
+                        </h2>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'من' : 'From'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.fromDate}
+                              onChange={(e) => handleDatesChange(e.target.value, agreement.toDate)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'إلى' : 'To'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.toDate}
+                              onChange={(e) => handleDatesChange(agreement.fromDate, e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div className="col-span-2 sm:col-span-1">
+                            <InputLabel>{isAr ? 'عدد الأيام' : 'Total Days'}</InputLabel>
+                            <input
+                              type="number"
+                              min="1"
+                              value={agreement.totalDays}
+                              onChange={(e) => handleDaysChange(e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ المغادرة' : 'Date Out'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.dateOut}
+                              onChange={(e) => update('dateOut', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'وقت المغادرة' : 'Time Out'}</InputLabel>
+                            <div className="grid grid-cols-3 gap-1.5" dir="ltr">
+                              <select
+                                value={splitTime(agreement.timeOut).hour}
+                                onChange={(e) => {
+                                  const { minute } = splitTime(agreement.timeOut);
+                                  update('timeOut', `${e.target.value}:${minute}`);
+                                }}
+                                aria-label="Hour out"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                              >
+                                {TIME_HOURS.map((h) => (
+                                  <option key={h} value={h}>{h}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={splitTime(agreement.timeOut).minute}
+                                onChange={(e) => {
+                                  const { hour } = splitTime(agreement.timeOut);
+                                  update('timeOut', `${hour}:${e.target.value}`);
+                                }}
+                                aria-label="Minute out"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                              >
+                                {TIME_MINUTES.map((m) => (
+                                  <option key={m} value={m}>:{m}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={agreement.timeOutMeridiem}
+                                onChange={(e) =>
+                                  update('timeOutMeridiem', e.target.value as 'AM' | 'PM')
+                                }
+                                aria-label="AM/PM out"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-xs font-bold text-bm-navy"
+                              >
+                                <option value="AM">AM</option>
+                                <option value="PM">PM</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <InputLabel>{isAr ? 'تاريخ العودة' : 'Date Of Return'}</InputLabel>
+                            <input
+                              type="date"
+                              value={agreement.dateOfReturn}
+                              onChange={(e) => update('dateOfReturn', e.target.value)}
+                              className={monoInputCls}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'وقت العودة' : 'Time Of Return'}</InputLabel>
+                            <div className="grid grid-cols-3 gap-1.5" dir="ltr">
+                              <select
+                                value={splitTime(agreement.timeOfReturn).hour}
+                                onChange={(e) => {
+                                  const { minute } = splitTime(agreement.timeOfReturn);
+                                  update('timeOfReturn', `${e.target.value}:${minute}`);
+                                }}
+                                aria-label="Hour return"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                              >
+                                {TIME_HOURS.map((h) => (
+                                  <option key={h} value={h}>{h}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={splitTime(agreement.timeOfReturn).minute}
+                                onChange={(e) => {
+                                  const { hour } = splitTime(agreement.timeOfReturn);
+                                  update('timeOfReturn', `${hour}:${e.target.value}`);
+                                }}
+                                aria-label="Minute return"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-sm font-mono font-semibold text-bm-navy"
+                              >
+                                {TIME_MINUTES.map((m) => (
+                                  <option key={m} value={m}>:{m}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={agreement.timeReturnMeridiem}
+                                onChange={(e) =>
+                                  update('timeReturnMeridiem', e.target.value as 'AM' | 'PM')
+                                }
+                                aria-label="AM/PM return"
+                                className="h-11 px-2 rounded-xl border border-bm-border bg-white text-xs font-bold text-bm-navy"
+                              >
+                                <option value="AM">AM</option>
+                                <option value="PM">PM</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <InputLabel>{isAr ? 'كيلو متر عند المغادرة' : 'Milage Out'}</InputLabel>
+                            <input
+                              type="number"
+                              min="0"
+                              value={agreement.mileageOut}
+                              onChange={(e) => update('mileageOut', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="24560"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'كيلو متر عند العودة' : 'Milage Of Return'}</InputLabel>
+                            <input
+                              type="number"
+                              min="0"
+                              value={agreement.mileageReturn}
+                              onChange={(e) => update('mileageReturn', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="—"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-4 gap-2 pt-1 text-center">
+                          <div className="rounded-xl bg-bm-field px-2 py-2">
+                            <div className="text-[10px] text-bm-muted truncate">
+                              {isAr ? 'إجمالي كم' : 'Total KM'}
+                            </div>
+                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                              {totals.totalKm}
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-bm-field px-2 py-2">
+                            <div className="text-[10px] text-bm-muted truncate">
+                              {isAr ? 'مجانية' : 'Free KM'}
+                            </div>
+                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                              {totals.freeKm}
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-bm-field px-2 py-2">
+                            <div className="text-[10px] text-bm-muted truncate">
+                              {isAr ? 'زائدة' : 'Excess KM'}
+                            </div>
+                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                              {totals.excessKm}
+                            </div>
+                          </div>
+                          <div className="rounded-xl bg-bm-field px-2 py-2">
+                            <div className="text-[10px] text-bm-muted truncate">
+                              {isAr ? 'مستحقة' : 'Chargeable'}
+                            </div>
+                            <div className="font-mono tabular-nums text-sm font-bold text-bm-navy mt-0.5">
+                              {totals.billableKm}
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Rate Table (R.O. / Bzs) */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'قيمة (ريال / بيسة)' : 'Rate (R.O. / Bzs)'}
+                        </h2>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          <div>
+                            <InputLabel>{isAr ? 'المبلغ المستلم' : 'Net Rcvd'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.netReceived}
+                              onChange={(e) => update('netReceived', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="0.000"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'زيادة الكيلو' : 'Excess km'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.excessKmChargesOverride}
+                              onChange={(e) => update('excessKmChargesOverride', e.target.value)}
+                              className={monoInputCls}
+                              placeholder={formatOmr(totals.computedExcessCharge)}
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'بترول' : 'Petrol'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.petrol}
+                              onChange={(e) => update('petrol', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="0.000"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'غسيل' : 'Washing'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.washing}
+                              onChange={(e) => update('washing', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="0.000"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'التأمين' : 'Insurance'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.insuranceFee}
+                              onChange={(e) => update('insuranceFee', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="0.000"
+                            />
+                          </div>
+                          <div>
+                            <InputLabel>{isAr ? 'غرامة' : 'Penalty'}</InputLabel>
+                            <input
+                              type="number"
+                              step="0.001"
+                              min="0"
+                              value={agreement.penalty}
+                              onChange={(e) => update('penalty', e.target.value)}
+                              className={monoInputCls}
+                              placeholder="0.000"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-bm-teal-tint border border-bm-teal-border px-4 py-3.5 flex items-center justify-between gap-4">
+                          <div>
+                            <div className="text-base font-bold text-bm-navy">
+                              {isAr ? 'المجموع' : 'Total'}
+                            </div>
+                            <div className="text-xs text-bm-muted font-mono tabular-nums">
+                              {isAr ? 'المتبقي' : 'Balance'}: {formatOmr(totals.balanceOmr)} OMR
+                            </div>
+                          </div>
+                          <div className="font-mono tabular-nums text-2xl font-bold text-bm-teal">
+                            {formatOmr(totals.grandTotalOmr)} OMR
+                          </div>
+                        </div>
+                      </section>
+                    </>
+                  )}
+
+                  {step === 3 && (
+                    <>
+                      {/* Condition Before & After */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'حالة المركبة قبل وبعد' : 'Condition Before & After'}
+                        </h2>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <div className="space-y-2">
+                            <span className="text-sm font-semibold text-bm-navy block">
+                              {isAr ? 'حالة المركبة قبل' : 'Before'}
+                            </span>
+                            <div className="grid grid-cols-2 gap-2">
+                              {(['clean', 'not_clean'] as const).map((choice) => (
+                                <button
+                                  key={choice}
+                                  type="button"
+                                  onClick={() => update('conditionBefore', choice)}
+                                  className={`h-11 rounded-xl border text-sm font-semibold transition-colors cursor-pointer ${
+                                    agreement.conditionBefore === choice
+                                      ? choice === 'clean'
+                                        ? 'bg-bm-teal-tint border-bm-teal text-bm-teal'
+                                        : 'bg-amber-50 border-amber-500 text-amber-800'
+                                      : 'bg-white border-bm-border text-bm-navy hover:bg-bm-field'
+                                  }`}
+                                >
+                                  {choice === 'clean' ? copy.clean : copy.notClean}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="space-y-2">
+                            <span className="text-sm font-semibold text-bm-navy block">
+                              {isAr ? 'حالة المركبة بعد' : 'After'}
+                            </span>
+                            <div className="grid grid-cols-2 gap-2">
+                              {(['clean', 'not_clean'] as const).map((choice) => (
+                                <button
+                                  key={choice}
+                                  type="button"
+                                  onClick={() => update('conditionAfter', choice)}
+                                  className={`h-11 rounded-xl border text-sm font-semibold transition-colors cursor-pointer ${
+                                    agreement.conditionAfter === choice
+                                      ? choice === 'clean'
+                                        ? 'bg-bm-teal-tint border-bm-teal text-bm-teal'
+                                        : 'bg-amber-50 border-amber-500 text-amber-800'
+                                      : 'bg-white border-bm-border text-bm-navy hover:bg-bm-field'
+                                  }`}
+                                >
+                                  {choice === 'clean' ? copy.clean : copy.notClean}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Vehicle Damage Diagram (simple tap-to-mark matching scan) */}
+                      <section className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h2 className="text-base font-bold text-bm-navy">
+                              {copy.damageDiagram}
+                            </h2>
+                            <p className="text-xs text-bm-muted">{copy.diagramHelp}</p>
+                          </div>
+                          {agreement.damageMarkers.length > 0 && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={handleUndoMarker}
+                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-bm-border text-xs font-medium text-bm-navy hover:bg-bm-field cursor-pointer"
+                              >
+                                <Undo2 className="w-3.5 h-3.5" />
+                                {copy.undo}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => update('damageMarkers', [])}
+                                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-lg border border-bm-border text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                {copy.clearMarks}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl border border-bm-border bg-white p-2 overflow-hidden">
+                          <VehicleDamageDiagram
+                            markers={agreement.damageMarkers}
+                            interactive
+                            activeDamageType="scratch"
+                            onAddMarker={handleAddDamageMarker}
+                            onRemoveMarker={handleRemoveDamageMarker}
+                          />
+                        </div>
+                      </section>
+
+                      {/* Acknowledgement & Signatures */}
+                      <section className="space-y-4">
+                        <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
+                          {isAr ? 'الإقرار والتوقيعات' : 'Acknowledgement & Signatures'}
+                        </h2>
+
+                        <div className="space-y-2">
+                          <span className="text-xs font-semibold text-bm-muted block">
+                            {isAr
+                              ? 'تركت بإرادتي:'
+                              : 'I had left my (identity card / passport) on my own option:'}
+                          </span>
+                          <div className="grid grid-cols-3 gap-2">
+                            {(
+                              [
+                                ['id_card', copy.idCard],
+                                ['passport', copy.passport],
+                                ['none', copy.none],
+                              ] as Array<[LeftDocOption, string]>
+                            ).map(([val, lbl]) => (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => update('leftDocumentOption', val)}
+                                className={`h-10 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                                  agreement.leftDocumentOption === val
+                                    ? 'bg-bm-navy text-white border-bm-navy'
+                                    : 'bg-white text-bm-navy border-bm-border hover:bg-bm-field'
+                                }`}
+                              >
+                                {lbl}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <InputLabel>{isAr ? 'الأسم' : 'Name'}</InputLabel>
+                          <input
+                            type="text"
+                            value={agreement.hirerName || agreement.renterName}
+                            onChange={(e) => update('hirerName', e.target.value)}
+                            className={inputCls}
+                          />
+                        </div>
+
+                        <SignaturePad
+                          label={isAr ? 'توقيع المستأجر' : 'Signature of Hirer'}
+                          value={agreement.hirerSignature}
+                          onChange={(url) => update('hirerSignature', url)}
+                          placeholder={copy.signHere}
+                          clearLabel={copy.clearSig}
+                          required
+                        />
+
+                        <div className="rounded-xl bg-bm-field border border-bm-border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <p className="text-xs text-bm-muted leading-snug">{copy.remoteSignNote}</p>
+                          <button
+                            type="button"
+                            onClick={handleCopySigningLink}
+                            className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-white border border-bm-teal text-bm-teal text-xs font-semibold hover:bg-bm-teal-tint transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>{copiedLink ? copy.linkCopied : copy.copyLink}</span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                          <div className="space-y-2">
+                            <SignaturePad
+                              label={
+                                isAr
+                                  ? 'توقيع المسؤول عند التسليم'
+                                  : 'Rent Incharge Signature (Handover)'
+                              }
+                              value={agreement.inChargeHandoverSignature}
+                              onChange={(url) => update('inChargeHandoverSignature', url)}
+                              placeholder={copy.signHere}
+                              clearLabel={copy.clearSig}
+                              height={104}
+                            />
+                            <input
+                              type="date"
+                              value={agreement.inChargeHandoverDate}
+                              onChange={(e) => update('inChargeHandoverDate', e.target.value)}
+                              className={monoInputCls}
+                              aria-label={isAr ? 'التاريخ' : 'Date'}
+                            />
+                          </div>
+
+                          <div className="space-y-2">
+                            <SignaturePad
+                              label={
+                                isAr
+                                  ? 'توقيع المسؤول عند الاستلام'
+                                  : 'Rent Signature (Upon Receipt)'
+                              }
+                              value={agreement.inChargeReceiptSignature}
+                              onChange={(url) => update('inChargeReceiptSignature', url)}
+                              placeholder={copy.signHere}
+                              clearLabel={copy.clearSig}
+                              height={104}
+                            />
+                            <input
+                              type="date"
+                              value={agreement.inChargeReceiptDate}
+                              onChange={(e) => update('inChargeReceiptDate', e.target.value)}
+                              className={monoInputCls}
+                              aria-label={isAr ? 'التاريخ' : 'Date'}
+                            />
+                          </div>
+                        </div>
+                      </section>
+                    </>
+                  )}
+
+                  {/* Step Navigation Buttons */}
+                  <div className="flex items-center justify-between gap-3 pt-4 border-t border-bm-border/70">
+                    {step > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => handleGoStep((step - 1) as 1 | 2 | 3 | 4)}
+                        className="inline-flex items-center justify-center gap-1.5 h-12 px-5 rounded-xl border border-bm-border bg-white text-bm-navy text-sm font-semibold hover:bg-bm-field transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-4 h-4 rtl:rotate-180" />
+                        <span>{copy.back}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleStartNew}
+                        className="inline-flex items-center justify-center gap-1.5 h-12 px-4 rounded-xl text-bm-muted hover:text-bm-navy text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        <span>{isAr ? 'مسح النموذج' : 'Reset'}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleGoStep((step + 1) as 1 | 2 | 3 | 4)}
+                      className="flex-1 sm:flex-none sm:min-w-[200px] inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <span>{step === 3 ? copy.generatePdf : copy.continue}</span>
+                      <ChevronRight className="w-4 h-4 rtl:rotate-180" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Bilingual Preview (Desktop lg+) */}
+                <aside className="hidden lg:block sticky top-20 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-bm-muted">
+                      {copy.previewTitle} · {copy.pagesCount}
+                    </span>
+                    <div className="inline-flex items-center gap-1 p-0.5 bg-slate-200/70 rounded-lg">
+                      {[1, 2, 3, 4].map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          onClick={() => setPreviewPage(p)}
+                          className={`px-2.5 py-1 text-xs font-mono font-semibold rounded-md transition-colors cursor-pointer ${
+                            previewPage === p
+                              ? 'bg-white text-bm-navy shadow-sm'
+                              : 'text-bm-muted hover:text-bm-navy'
+                          }`}
+                        >
+                          P{p}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <ContractDocument agreement={agreement} visiblePage={previewPage} />
+                </aside>
+              </div>
+            ) : (
+              /* STEP 4: AGREEMENT READY */
+              <div className="space-y-5 animate-soft-reveal">
+                <div className="rounded-2xl bg-bm-teal-tint border border-bm-teal-border px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-full bg-bm-teal text-white flex items-center justify-center shrink-0">
+                      <Check className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <div className="text-base font-bold text-bm-navy font-mono tabular-nums">
+                        {isAr ? `رقم العقد: ${agreement.agreementNumber}` : `No. ${agreement.agreementNumber}`}
+                      </div>
+                      <div className="text-xs text-bm-teal font-semibold">
+                        {agreement.hirerSignature ? copy.signed : copy.readyToShare}
+                        {' · '}
+                        {formatOmr(totals.grandTotalOmr)} OMR
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDownloadPdf}
+                      disabled={exportingPdf}
+                      className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-bm-teal hover:bg-bm-teal-hover text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+                    >
+                      {exportingPdf ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                      <span>{copy.downloadPdf}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handlePrintPdf}
+                      className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-white border border-bm-border text-bm-navy text-sm font-semibold hover:border-bm-teal hover:text-bm-teal transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Printer className="w-4 h-4" />
+                      <span>{copy.printPdf}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <a
+                    href={buildWhatsAppHref(agreement)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      void persistAgreement(
+                        agreement.hirerSignature ? 'signed' : 'awaiting_signature'
+                      );
+                    }}
+                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 text-bm-teal" />
+                    <span>{copy.shareWhatsApp}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-bm-muted" />
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={handleCopySigningLink}
+                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    {copiedLink ? (
+                      <Check className="w-4 h-4 text-bm-teal" />
+                    ) : (
+                      <Copy className="w-4 h-4 text-bm-navy" />
+                    )}
+                    <span>{copiedLink ? copy.linkCopied : copy.copyLink}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCopySummary}
+                    className="h-12 px-4 rounded-xl bg-white border border-bm-border hover:border-bm-teal text-bm-navy text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <ClipboardCopy className="w-4 h-4 text-bm-navy" />
+                    <span>{copy.copySummary}</span>
+                  </button>
+                </div>
+
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-bm-navy">
+                      <FileText className="w-4 h-4 text-bm-teal" />
+                      <span>{copy.pagesCount}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleGoStep(3)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-bm-teal hover:underline cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
+                      <span>{isAr ? 'تعديل التوقيع أو البيانات' : 'Edit details or signatures'}</span>
+                    </button>
+                  </div>
+
+                  <ContractDocument agreement={agreement} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Offscreen A4 PDF capture nodes */}
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'fixed',
+          left: '-12000px',
+          top: 0,
+          width: '794px',
+          pointerEvents: 'none',
+          opacity: 1,
+          zIndex: -1,
+        }}
+      >
+        <ContractDocument agreement={agreement} pageRefs={captureRefs} captureMode />
+      </div>
+
+      {/* Vector Print / Save PDF nodes */}
+      <div className="print-only-root hidden">
+        <ContractDocument agreement={agreement} captureMode />
+      </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-bm-border safe-bottom"
+      >
+        <div className="grid grid-cols-3 h-14 items-center">
+          <button
+            type="button"
+            onClick={() => setView('wizard')}
+            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] transition-colors cursor-pointer ${
+              view === 'wizard' ? 'text-bm-teal font-bold' : 'text-bm-muted font-medium'
+            }`}
+          >
+            <FilePlus2 className="w-5 h-5" />
+            <span className="text-[11px] leading-none whitespace-nowrap">
+              {isAr ? 'عقد جديد' : 'New'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setView('history')}
+            className={`flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] transition-colors cursor-pointer ${
+              view === 'history' ? 'text-bm-teal font-bold' : 'text-bm-muted font-medium'
+            }`}
+          >
+            <FileText className="w-5 h-5" />
+            <span className="text-[11px] leading-none whitespace-nowrap tabular-nums">
+              {copy.agreements}
+              {agreements.length > 0 ? ` (${agreements.length})` : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveDraft}
+            disabled={saving}
+            className="flex flex-col items-center justify-center gap-0.5 h-full min-h-[44px] text-bm-muted hover:text-bm-teal font-medium transition-colors disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-5 h-5" />
+            <span className="text-[11px] leading-none whitespace-nowrap">
+              {saving ? '...' : isAr ? 'حفظ' : 'Save'}
+            </span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Toast */}
+      {toast && (
+        <div
+          role="status"
+          className={`no-print fixed bottom-20 md:bottom-5 left-1/2 -translate-x-1/2 z-50 max-w-[90vw] truncate px-4 py-2.5 rounded-xl text-sm font-semibold shadow-lg transition-transform ${
+            toast.tone === 'err' ? 'bg-red-800 text-white' : 'bg-bm-navy text-white'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}

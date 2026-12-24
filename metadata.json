@@ -1,0 +1,6 @@
+{
+  "name": "BM Car Rental — Rental Agreement",
+  "description": "Mobile-first bilingual English and Arabic car rental agreement form, vehicle damage inspection, digital signatures, WhatsApp signing links, and 4-page PDF contract generator for Bin Mohammed Luxury Car Rental (Oman).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
