@@ -20,7 +20,6 @@ import {
   confirmPasswordChange,
   fetchAuditLogs,
   fetchSettings,
-  logoutAllDevices,
   recoveryEmailAction,
   requestPasswordChangeCode,
   updateSettings,
@@ -36,9 +35,11 @@ interface SettingsModalProps {
   onClose: () => void;
   onSettingsChanged?: (settings: AppSettings) => void;
   onSignOut: () => Promise<boolean>;
+  onSignOutAll: () => Promise<boolean>;
   onForceLogin: (message: string, tone?: 'notice' | 'error') => void;
   onShowToast: (text: string, tone?: 'ok' | 'err') => void;
   loggingOut?: boolean;
+  logoutAction?: 'single' | 'all' | null;
   logoutError?: string;
   onClearLogoutError?: () => void;
 }
@@ -48,19 +49,21 @@ export function SettingsModal({
   onClose,
   onSettingsChanged,
   onSignOut,
+  onSignOutAll,
   onForceLogin,
   onShowToast,
   loggingOut = false,
+  logoutAction = null,
   logoutError = '',
   onClearLogoutError,
 }: SettingsModalProps) {
   const isAr = lang === 'ar';
   const copy = t(lang);
 
-  const [logoutAllBusy, setLogoutAllBusy] = useState(false);
-  const [localLogoutError, setLocalLogoutError] = useState('');
-  const anyLogoutBusy = loggingOut || logoutAllBusy;
-  const visibleLogoutError = localLogoutError || logoutError;
+  const isLoggingOutSingle = logoutAction === 'single' || (loggingOut && logoutAction !== 'all');
+  const isLoggingOutAll = logoutAction === 'all';
+  const anyLogoutBusy = loggingOut || logoutAction !== null;
+  const visibleLogoutError = logoutError;
 
   const safeClose = () => {
     if (anyLogoutBusy) return;
@@ -273,31 +276,14 @@ export function SettingsModal({
 
   const handleLogoutCurrent = async () => {
     if (anyLogoutBusy) return;
-    setLocalLogoutError('');
     onClearLogoutError?.();
     await onSignOut();
   };
 
   const handleLogoutAll = async () => {
     if (anyLogoutBusy) return;
-    setLogoutAllBusy(true);
-    setLocalLogoutError('');
     onClearLogoutError?.();
-    try {
-      await logoutAllDevices();
-      onForceLogin(copy.logoutAllSuccess, 'notice');
-    } catch (err) {
-      const msg =
-        err instanceof ApiError && err.status === 0
-          ? copy.logoutAllNetworkError
-          : err instanceof Error && err.message
-            ? err.message
-            : copy.logoutAllFailed;
-      setLocalLogoutError(msg);
-      onShowToast(msg, 'err');
-    } finally {
-      setLogoutAllBusy(false);
-    }
+    await onSignOutAll();
   };
 
   const inputCls =
@@ -633,30 +619,30 @@ export function SettingsModal({
                       <button
                         type="button"
                         disabled={anyLogoutBusy}
-                        aria-busy={loggingOut}
+                        aria-busy={isLoggingOutSingle}
                         onClick={() => void handleLogoutCurrent()}
                         className="h-11 px-4 rounded-xl border border-bm-border bg-white hover:border-bm-navy text-bm-navy text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                       >
-                        {loggingOut ? (
+                        {isLoggingOutSingle ? (
                           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                         ) : (
                           <LogOut className="w-4 h-4 shrink-0" />
                         )}
-                        <span>{loggingOut ? copy.loggingOut : copy.logoutThisDevice}</span>
+                        <span>{isLoggingOutSingle ? copy.loggingOut : copy.logoutThisDevice}</span>
                       </button>
                       <button
                         type="button"
                         disabled={anyLogoutBusy}
-                        aria-busy={logoutAllBusy}
+                        aria-busy={isLoggingOutAll}
                         onClick={() => void handleLogoutAll()}
                         className="h-11 px-4 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                       >
-                        {logoutAllBusy ? (
+                        {isLoggingOutAll ? (
                           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                         ) : (
                           <Smartphone className="w-4 h-4 shrink-0" />
                         )}
-                        <span>{logoutAllBusy ? copy.loggingOutAll : copy.logoutAllDevices}</span>
+                        <span>{isLoggingOutAll ? copy.loggingOutAll : copy.logoutAllDevices}</span>
                       </button>
                     </div>
                   </section>

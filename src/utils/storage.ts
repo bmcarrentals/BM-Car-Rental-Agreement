@@ -1,4 +1,4 @@
-import type { RentalAgreement } from '../types/agreement';
+import type { FleetVehicle, RentalAgreement, VehicleClass } from '../types/agreement';
 import { clearProtectedImageCache } from './protectedImage';
 
 const LOCAL_DRAFT_KEY = 'bm_car_rental_draft_v1';
@@ -576,5 +576,74 @@ export async function logoutCustomer(): Promise<void> {
   } finally {
     setCustomerBearerToken(null);
     clearProtectedImageCache();
+  }
+}
+
+// ----- Protected Fleet Management API -----
+
+export interface FleetVehiclePayload {
+  name: string;
+  plateCode: string;
+  plateNumber: string;
+  colour: string;
+  vehicleClass: VehicleClass;
+  dailyRateOmr: string;
+  weeklyRateOmr: string;
+  monthlyRateOmr: string;
+  isActive: boolean;
+}
+
+export async function fetchFleetVehicles(options?: {
+  activeOnly?: boolean;
+  q?: string;
+}): Promise<FleetVehicle[]> {
+  const params = new URLSearchParams();
+  if (options?.activeOnly) params.set('activeOnly', 'true');
+  if (options?.q) params.set('q', options.q);
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await apiFetch(`/api/fleet${qs}`);
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(String(data.error || 'Failed to load fleet vehicles.'), res.status);
+  }
+  return Array.isArray(data.vehicles) ? (data.vehicles as FleetVehicle[]) : [];
+}
+
+export async function createFleetVehicle(payload: FleetVehiclePayload): Promise<FleetVehicle> {
+  const res = await apiFetch('/api/fleet', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(String(data.error || 'Failed to add vehicle.'), res.status);
+  }
+  return data.vehicle as FleetVehicle;
+}
+
+export async function updateFleetVehicle(
+  id: string,
+  patch: Partial<FleetVehiclePayload> & { archive?: boolean }
+): Promise<FleetVehicle> {
+  const res = await apiFetch(`/api/fleet/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(String(data.error || 'Failed to update vehicle.'), res.status);
+  }
+  return data.vehicle as FleetVehicle;
+}
+
+export async function archiveFleetVehicle(id: string): Promise<void> {
+  const res = await apiFetch(`/api/fleet/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  const data = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw new ApiError(String(data.error || 'Failed to archive vehicle.'), res.status);
   }
 }

@@ -38,7 +38,9 @@ import { PasswordResetView } from './components/PasswordResetView';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareAccessModal, type ActiveShareData } from './components/ShareAccessModal';
 import { SelectWithOther } from './components/SelectWithOther';
-import { COMPANY_INFO, FLEET_PRESETS } from './data/contractTerms';
+import { IdPhotoUploader } from './components/IdPhotoUploader';
+import { FleetManagerModal } from './components/FleetManagerModal';
+import { COMPANY_INFO } from './data/contractTerms';
 import {
   COUNTRIES,
   OMAN_LOCATIONS,
@@ -55,6 +57,7 @@ import {
   createEmptyAgreement,
   formatDisplayDate,
   formatOmr,
+  type FleetVehicle,
   type Language,
   type LeftDocOption,
   type RatePlan,
@@ -69,8 +72,10 @@ import {
   fetchAgreementById,
   fetchAgreements,
   fetchAuthStatus,
+  fetchFleetVehicles,
   getNextAgreementNumber,
   loadDraftLocally,
+  logoutAllDevices,
   logoutStaff,
   revokeSigningLink,
   saveAgreementRecord,
@@ -134,8 +139,10 @@ function AuthenticatedPortal() {
   const [company, setCompany] = useState<CompanyBranding | undefined>(undefined);
   const [authError, setAuthError] = useState('');
   const [authNotice, setAuthNotice] = useState('');
-  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutAction, setLogoutAction] = useState<'single' | 'all' | null>(null);
   const [logoutError, setLogoutError] = useState('');
+  const logoutInFlightRef = useRef(false);
+  const loggingOut = logoutAction !== null;
 
   useEffect(() => {
     document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -185,8 +192,10 @@ function AuthenticatedPortal() {
   }, []);
 
   const completeClientLogout = ({ error = '', notice = '' }: { error?: string; notice?: string } = {}) => {
+    logoutInFlightRef.current = true;
     clearAllClientAuthState();
     setStaffUser(null);
+    setLogoutAction(null);
     setLogoutError('');
     setAuthError(error);
     setAuthNotice(notice);
@@ -199,28 +208,42 @@ function AuthenticatedPortal() {
     }
   };
 
-  const handleSignOut = async (): Promise<boolean> => {
-    if (loggingOut) return false;
-    setLoggingOut(true);
+  const runLogout = async (mode: 'single' | 'all'): Promise<boolean> => {
+    if (logoutInFlightRef.current) return false;
+    logoutInFlightRef.current = true;
+    setLogoutAction(mode);
     setLogoutError('');
     const copy = t(lang);
     try {
-      await logoutStaff();
-      completeClientLogout({ notice: copy.loggedOutSuccess });
+      if (mode === 'all') {
+        await logoutAllDevices();
+        completeClientLogout({ notice: copy.logoutAllSuccess });
+      } else {
+        await logoutStaff();
+        completeClientLogout({ notice: copy.loggedOutSuccess });
+      }
       return true;
     } catch (err) {
+      logoutInFlightRef.current = false;
       const msg =
         err instanceof ApiError && err.status === 0
-          ? copy.logoutNetworkError
+          ? mode === 'all'
+            ? copy.logoutAllNetworkError
+            : copy.logoutNetworkError
           : err instanceof Error && err.message
             ? err.message
-            : copy.logoutFailed;
+            : mode === 'all'
+              ? copy.logoutAllFailed
+              : copy.logoutFailed;
       setLogoutError(msg);
       return false;
     } finally {
-      setLoggingOut(false);
+      setLogoutAction(null);
     }
   };
+
+  const handleSignOut = (): Promise<boolean> => runLogout('single');
+  const handleSignOutAll = (): Promise<boolean> => runLogout('all');
 
   const handleForceLogin = (message: string, tone: 'notice' | 'error' = 'notice') => {
     completeClientLogout(tone === 'error' ? { error: message } : { notice: message });
@@ -243,11 +266,13 @@ function AuthenticatedPortal() {
         lang={lang}
         onToggleLang={() => setLang((prev) => (prev === 'en' ? 'ar' : 'en'))}
         onAuthenticated={(user) => {
+          logoutInFlightRef.current = false;
           setStaffUser(user);
           setPasswordNotConfigured(false);
           setAuthError('');
           setAuthNotice('');
           setLogoutError('');
+          setLogoutAction(null);
         }}
         passwordNotConfigured={passwordNotConfigured}
         emailConfigured={emailConfigured}
@@ -264,10 +289,13 @@ function AuthenticatedPortal() {
       setLang={setLang}
       staffUser={staffUser}
       loggingOut={loggingOut}
+      logoutAction={logoutAction}
       logoutError={logoutError}
       onClearLogoutError={() => setLogoutError('')}
       onSignOut={handleSignOut}
+      onSignOutAll={handleSignOutAll}
       onForceLogin={handleForceLogin}
+      logoutInFlightRef={logoutInFlightRef}
       onCompanyUpdated={(settings: AppSettings) => {
         setCompany({
           name: settings.companyName,
@@ -291,10 +319,13 @@ function MainAgreementApp({
   setLang,
   staffUser,
   loggingOut,
+  logoutAction,
   logoutError,
   onClearLogoutError,
   onSignOut,
+  onSignOutAll,
   onForceLogin,
+  logoutInFlightRef,
   onCompanyUpdated,
   onSessionExpired,
 }: {
@@ -302,10 +333,13 @@ function MainAgreementApp({
   setLang: React.Dispatch<React.SetStateAction<Language>>;
   staffUser: StaffUser;
   loggingOut: boolean;
+  logoutAction: 'single' | 'all' | null;
   logoutError: string;
   onClearLogoutError: () => void;
   onSignOut: () => Promise<boolean>;
+  onSignOutAll: () => Promise<boolean>;
   onForceLogin: (message: string, tone?: 'notice' | 'error') => void;
+  logoutInFlightRef: React.MutableRefObject<boolean>;
   onCompanyUpdated: (settings: AppSettings) => void;
   onSessionExpired: () => void;
 }) {
@@ -333,12 +367,38 @@ function MainAgreementApp({
   const [creatingLink, setCreatingLink] = useState(false);
   const [revokingLink, setRevokingLink] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showFleetManager, setShowFleetManager] = useState(false);
+  const [fleetVehicles, setFleetVehicles] = useState<FleetVehicle[]>([]);
+  const [fleetLoading, setFleetLoading] = useState(false);
+  const [fleetError, setFleetError] = useState('');
   const [shareModalData, setShareModalData] = useState<ActiveShareData | null>(null);
 
   const captureRefs = useRef<Array<HTMLDivElement | null>>([]);
   const copy = t(lang);
   const isAr = lang === 'ar';
   const totals = useMemo(() => computeAgreementTotals(agreement), [agreement]);
+
+  const activeFleetVehicles = useMemo(
+    () => fleetVehicles.filter((v) => v.isActive && !v.archivedAt),
+    [fleetVehicles]
+  );
+
+  const loadFleet = async () => {
+    setFleetLoading(true);
+    setFleetError('');
+    try {
+      const list = await fetchFleetVehicles();
+      setFleetVehicles(list);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onSessionExpired();
+        return;
+      }
+      setFleetError(err instanceof Error ? err.message : copy.fleetLoadError);
+    } finally {
+      setFleetLoading(false);
+    }
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -363,20 +423,40 @@ function MainAgreementApp({
         }
         setServerError(err instanceof Error ? err.message : copy.serverLoadFailed);
       });
+
+    setFleetLoading(true);
+    fetchFleetVehicles()
+      .then((list) => {
+        if (!mounted) return;
+        setFleetError('');
+        setFleetVehicles(list);
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        if (err instanceof ApiError && err.status === 401) {
+          onSessionExpired();
+          return;
+        }
+        setFleetError(err instanceof Error ? err.message : copy.fleetLoadError);
+      })
+      .finally(() => {
+        if (mounted) setFleetLoading(false);
+      });
+
     return () => {
       mounted = false;
     };
   }, []);
 
   useEffect(() => {
-    if (loggingOut) return;
+    if (loggingOut || logoutInFlightRef.current) return;
     const timer = window.setTimeout(() => {
-      if (!loggingOut) {
+      if (!loggingOut && !logoutInFlightRef.current) {
         saveDraftLocally(agreement);
       }
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [agreement, loggingOut]);
+  }, [agreement, loggingOut, logoutInFlightRef]);
 
   useEffect(() => {
     if (!toast) return;
@@ -426,19 +506,18 @@ function MainAgreementApp({
     });
   };
 
-  const handleSelectVehiclePreset = (vehicleName: string) => {
-    const preset = FLEET_PRESETS.find((v) => v.name === vehicleName);
-    if (!preset) {
-      update('typeOfVehicle', vehicleName);
-      return;
-    }
+  const handleSelectVehiclePreset = (vehicleId: string) => {
+    const vehicle = activeFleetVehicles.find((v) => v.id === vehicleId);
+    if (!vehicle) return;
     setAgreement((prev) => ({
       ...prev,
-      typeOfVehicle: preset.name,
-      vehicleClass: preset.vehicleClass,
-      perDayOmr: preset.defaultDailyOmr,
-      perWeekOmr: preset.defaultWeeklyOmr,
-      perMonthOmr: preset.defaultMonthlyOmr,
+      typeOfVehicle: vehicle.name,
+      plateNumber: vehicle.fullPlate,
+      colour: vehicle.colour,
+      vehicleClass: vehicle.vehicleClass,
+      perDayOmr: vehicle.dailyRateOmr,
+      perWeekOmr: vehicle.weeklyRateOmr,
+      perMonthOmr: vehicle.monthlyRateOmr,
     }));
   };
 
@@ -612,6 +691,7 @@ function MainAgreementApp({
       hirerSignature: '',
       inChargeReceiptSignature: '',
       inChargeReceiptDate: '',
+      docImages: [],
       createdAt: now,
       updatedAt: now,
       signedAt: undefined,
@@ -870,7 +950,17 @@ function MainAgreementApp({
         try {
           const fresh = await fetchAgreementById(agreement.id);
           if (fresh.hirerSignature) {
-            baseAgreement = { ...agreement, ...fresh, sameAsRenter: false };
+            const hasLocalCivilIdUpload = (agreement.docImages || []).some((d) =>
+              d.dataUrl.startsWith('data:image/')
+            );
+            baseAgreement = {
+              ...agreement,
+              ...fresh,
+              docImages: hasLocalCivilIdUpload
+                ? agreement.docImages
+                : (fresh.docImages || agreement.docImages || []),
+              sameAsRenter: false,
+            };
             setAgreement(baseAgreement);
             setAgreements((prev) => prev.map((a) => (a.id === fresh.id ? fresh : a)));
           }
@@ -1554,6 +1644,18 @@ function MainAgreementApp({
                           </div>
                         </div>
                       </section>
+
+                      {/* Civil ID Upload (Front & Back only — private staff storage, excluded from PDF & customer link) */}
+                      <IdPhotoUploader
+                        lang={lang}
+                        value={agreement.docImages || []}
+                        onChange={(next) => {
+                          setHasUnsavedDraft(true);
+                          update('docImages', next);
+                        }}
+                        agreementNumber={agreement.agreementNumber}
+                        onShowToast={showToast}
+                      />
                     </>
                   )}
 
@@ -1567,20 +1669,39 @@ function MainAgreementApp({
 
                         <div>
                           <InputLabel>{copy.quickSelectVehicle}</InputLabel>
-                          <select
-                            value=""
-                            onChange={(e) => {
-                              if (e.target.value) handleSelectVehiclePreset(e.target.value);
-                            }}
-                            className={inputCls}
-                          >
-                            <option value="">{copy.quickSelectVehicle}</option>
-                            {FLEET_PRESETS.map((v) => (
-                              <option key={v.name} value={v.name}>
-                                {v.name} — {v.defaultDailyOmr} OMR/day ({v.vehicleClass === '4wd' ? '4WD' : 'Salon'})
-                              </option>
-                            ))}
-                          </select>
+                          <div className="flex items-center gap-2">
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                if (e.target.value) handleSelectVehiclePreset(e.target.value);
+                              }}
+                              className={`${inputCls} min-w-0 flex-1`}
+                            >
+                              <option value="">{copy.quickSelectVehicle}</option>
+                              {activeFleetVehicles.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.name} | {v.fullPlate} | {v.dailyRateOmr} OMR
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowFleetManager(true);
+                                if (fleetError) void loadFleet();
+                              }}
+                              aria-label={copy.manageFleet}
+                              title={copy.manageFleet}
+                              className="h-11 w-11 shrink-0 rounded-xl border border-bm-border bg-white text-bm-navy hover:bg-slate-50 hover:border-bm-teal hover:text-bm-teal inline-flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <Settings className="w-4 h-4" />
+                            </button>
+                          </div>
+                          {!fleetLoading && activeFleetVehicles.length === 0 && (
+                            <p className="text-[11px] text-bm-muted mt-1 leading-snug">
+                              {copy.noActiveFleetHint}
+                            </p>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1777,6 +1898,9 @@ function MainAgreementApp({
                             />
                           </div>
                         </div>
+                        <p className="text-[11px] text-bm-muted leading-snug">
+                          {copy.fleetPriceNote}
+                        </p>
                       </section>
 
                       {/* Rent Period */}
@@ -1986,8 +2110,8 @@ function MainAgreementApp({
                         <h2 className="text-base font-bold text-bm-navy border-b border-bm-border/70 pb-2">
                           {isAr ? 'قيمة (ريال / بيسة)' : 'Rate (R.O. / Bzs)'}
                         </h2>
-                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-3">
-                          <div>
+                        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3 gap-3 min-w-0">
+                          <div className="min-w-0">
                             <InputLabel>{isAr ? 'المبلغ المستلم' : 'Net Rcvd'}</InputLabel>
                             <input
                               type="number"
@@ -1995,11 +2119,11 @@ function MainAgreementApp({
                               min="0"
                               value={agreement.netReceived}
                               onChange={(e) => update('netReceived', e.target.value)}
-                              className={monoInputCls}
+                              className={`${monoInputCls} min-w-0`}
                               placeholder="0.000"
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <InputLabel>{isAr ? 'زيادة الكيلو' : 'Excess km'}</InputLabel>
                             <input
                               type="number"
@@ -2007,11 +2131,11 @@ function MainAgreementApp({
                               min="0"
                               value={agreement.excessKmChargesOverride}
                               onChange={(e) => update('excessKmChargesOverride', e.target.value)}
-                              className={monoInputCls}
+                              className={`${monoInputCls} min-w-0`}
                               placeholder={formatOmr(totals.computedExcessCharge)}
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <InputLabel>{isAr ? 'بترول' : 'Petrol'}</InputLabel>
                             <input
                               type="number"
@@ -2019,11 +2143,11 @@ function MainAgreementApp({
                               min="0"
                               value={agreement.petrol}
                               onChange={(e) => update('petrol', e.target.value)}
-                              className={monoInputCls}
+                              className={`${monoInputCls} min-w-0`}
                               placeholder="0.000"
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <InputLabel>{isAr ? 'غسيل' : 'Washing'}</InputLabel>
                             <input
                               type="number"
@@ -2031,11 +2155,11 @@ function MainAgreementApp({
                               min="0"
                               value={agreement.washing}
                               onChange={(e) => update('washing', e.target.value)}
-                              className={monoInputCls}
+                              className={`${monoInputCls} min-w-0`}
                               placeholder="0.000"
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <InputLabel>{isAr ? 'التأمين' : 'Insurance'}</InputLabel>
                             <input
                               type="number"
@@ -2043,11 +2167,11 @@ function MainAgreementApp({
                               min="0"
                               value={agreement.insuranceFee}
                               onChange={(e) => update('insuranceFee', e.target.value)}
-                              className={monoInputCls}
+                              className={`${monoInputCls} min-w-0`}
                               placeholder="0.000"
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <InputLabel>{isAr ? 'غرامة' : 'Penalty'}</InputLabel>
                             <input
                               type="number"
@@ -2055,22 +2179,31 @@ function MainAgreementApp({
                               min="0"
                               value={agreement.penalty}
                               onChange={(e) => update('penalty', e.target.value)}
-                              className={monoInputCls}
+                              className={`${monoInputCls} min-w-0`}
                               placeholder="0.000"
                             />
                           </div>
                         </div>
 
-                        <div className="rounded-xl bg-bm-teal-tint border border-bm-teal-border px-4 py-3.5 flex items-center justify-between gap-4">
-                          <div>
-                            <div className="text-base font-bold text-bm-navy">
-                              {isAr ? 'المجموع' : 'Total'}
+                        <div className="w-full min-w-0 max-w-full rounded-xl bg-bm-teal-tint border border-bm-teal-border px-3.5 sm:px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 overflow-hidden">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-sm sm:text-base font-bold text-bm-navy leading-tight">
+                              {isAr ? 'إجمالي السعر' : 'Total Price'}
                             </div>
-                            <div className="text-xs text-bm-muted font-mono tabular-nums">
-                              {isAr ? 'المتبقي' : 'Balance'}: {formatOmr(totals.balanceOmr)} OMR
+                            <div className="text-xs text-bm-muted flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              <span>{isAr ? 'المتبقي:' : 'Balance:'}</span>
+                              <span
+                                dir="ltr"
+                                className="inline-block font-mono tabular-nums font-semibold text-bm-navy whitespace-nowrap"
+                              >
+                                {formatOmr(totals.balanceOmr)} OMR
+                              </span>
                             </div>
                           </div>
-                          <div className="font-mono tabular-nums text-2xl font-bold text-bm-teal">
+                          <div
+                            dir="ltr"
+                            className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-bm-teal whitespace-nowrap self-start sm:self-auto"
+                          >
                             {formatOmr(totals.grandTotalOmr)} OMR
                           </div>
                         </div>
@@ -2627,11 +2760,28 @@ function MainAgreementApp({
           onClose={() => setShowSettings(false)}
           onSettingsChanged={onCompanyUpdated}
           onSignOut={onSignOut}
+          onSignOutAll={onSignOutAll}
           onForceLogin={onForceLogin}
           onShowToast={showToast}
           loggingOut={loggingOut}
+          logoutAction={logoutAction}
           logoutError={logoutError}
           onClearLogoutError={onClearLogoutError}
+        />
+      )}
+
+      {/* Manage Fleet Modal */}
+      {showFleetManager && (
+        <FleetManagerModal
+          lang={lang}
+          vehicles={fleetVehicles}
+          loading={fleetLoading}
+          loadError={fleetError}
+          onRefresh={loadFleet}
+          onVehiclesChange={setFleetVehicles}
+          onClose={() => setShowFleetManager(false)}
+          onSessionExpired={onSessionExpired}
+          onShowToast={showToast}
         />
       )}
 

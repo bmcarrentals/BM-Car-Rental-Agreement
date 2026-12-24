@@ -22,7 +22,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
         actorType: 'staff',
         actorId: user.id,
         details: { revokedCount },
-      });
+      }).catch(() => undefined);
     }
     return appendClearSessionCookies(
       jsonResponse({ ok: true, signedOut: true, revokedCount }, 200),

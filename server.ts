@@ -169,6 +169,23 @@ interface LocalStore {
   customerSessions: CustomerSession[];
   agreements: StoredAgreement[];
   assets: AssetRecord[];
+  fleetVehicles: Array<{
+    id: string;
+    name: string;
+    plate_code: string;
+    plate_number: string;
+    plate_key: string;
+    colour: string;
+    vehicle_class: 'salon' | '4wd';
+    daily_rate_omr: string;
+    weekly_rate_omr: string;
+    monthly_rate_omr: string;
+    is_active: number;
+    archived_at: string | null;
+    created_by: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
   auditLogs: AuditLogRecord[];
 }
 
@@ -257,6 +274,7 @@ function ensureStore(): void {
       customerSessions: [],
       agreements: [],
       assets: [],
+      fleetVehicles: [],
       auditLogs: [],
     };
     fs.writeFileSync(DB_FILE, JSON.stringify(empty, null, 2), 'utf8');
@@ -281,6 +299,7 @@ function readStore(): LocalStore {
       customerSessions: Array.isArray(parsed.customerSessions) ? parsed.customerSessions : [],
       agreements: Array.isArray(parsed.agreements) ? parsed.agreements : [],
       assets: Array.isArray(parsed.assets) ? parsed.assets : [],
+      fleetVehicles: Array.isArray(parsed.fleetVehicles) ? parsed.fleetVehicles : [],
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     };
   } catch {
@@ -294,6 +313,7 @@ function readStore(): LocalStore {
       customerSessions: [],
       agreements: [],
       assets: [],
+      fleetVehicles: [],
       auditLogs: [],
     };
   }
@@ -479,7 +499,11 @@ function parseCookies(header: string | undefined): Record<string, string> {
 }
 
 function isSecureRequest(req: Request): boolean {
-  return String(req.headers['x-forwarded-proto'] || req.protocol || '').toLowerCase() === 'https';
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || '')
+    .split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  return proto === 'https';
 }
 
 function setCookie(req: Request, res: Response, name: string, val: string, pathStr: string, maxAge: number) {
@@ -495,6 +519,8 @@ function clearCookie(req: Request, res: Response, name: string, pathStr: string)
     res.setHeader('Set-Cookie', [
       `${base}; Secure; SameSite=None; Partitioned`,
       `${base}; Secure; SameSite=None`,
+      `${base}; Secure; SameSite=Lax`,
+      `${base}; SameSite=Lax`,
     ]);
   } else {
     res.setHeader('Set-Cookie', `${base}; SameSite=Lax`);
@@ -534,18 +560,50 @@ function extractCustomerToken(req: Request): string {
   return parseCookies(req.headers.cookie)[CUSTOMER_COOKIE_NAME] || '';
 }
 
+function isOriginAllowed(origin: string, req: Request): boolean {
+  try {
+    const originUrl = new URL(origin);
+    const originHost = originUrl.host.toLowerCase();
+    const expectedProto = isSecureRequest(req) ? 'https:' : 'http:';
+    const appOrigin = String(process.env.APP_ORIGIN || '').trim();
+    if (appOrigin && origin === appOrigin) return true;
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '')
+      .split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    if (forwardedHost && originHost === forwardedHost) {
+      return originUrl.protocol === expectedProto;
+    }
+    const hostHeader = String(req.headers.host || '')
+      .split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    if (hostHeader && originHost === hostHeader) {
+      return originUrl.protocol === expectedProto;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function isCsrfValid(req: Request): boolean {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase())) return true;
   if (extractStaffToken(req).source === 'bearer') return true;
   const xrw = req.headers['x-requested-with'];
-  const origin = req.headers.origin;
-  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  const origin = String(req.headers.origin || '');
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  const isSameSiteFetch = secFetchSite === 'same-origin' || secFetchSite === 'same-site';
+
   if (xrw === 'BM-Car-Rental') {
-    if (!origin) return true;
-    try { return new URL(origin).host === host; } catch { return false; }
+    if (!origin || origin === 'null') return true;
+    return isOriginAllowed(origin, req) || isSameSiteFetch;
   }
-  if (!origin) return false;
-  try { return new URL(origin).host === host; } catch { return false; }
+  if (isSameSiteFetch && (!origin || origin === 'null' || isOriginAllowed(origin, req))) {
+    return true;
+  }
+  if (!origin || origin === 'null') return false;
+  return isOriginAllowed(origin, req);
 }
 
 function getAuthenticatedStaff(req: Request) {
@@ -658,7 +716,12 @@ function storeDataUrlAsset(store: LocalStore, agreementId: string, kind: AssetRe
     originalName: sanitizeFilename(origName, `${kind}.${parsed.extension}`),
     createdAt: new Date().toISOString(),
   });
-  return { assetId, url: `/api/agreements/${encodeURIComponent(agreementId)}/assets/${encodeURIComponent(assetId)}` };
+  return {
+    assetId,
+    url: `/api/agreements/${encodeURIComponent(agreementId)}/assets/${encodeURIComponent(assetId)}`,
+    contentType: parsed.contentType,
+    sizeBytes: parsed.buffer.length,
+  };
 }
 
 function deleteSignatureKind(store: LocalStore, agreementId: string, kind: AssetRecord['kind']) {
@@ -687,6 +750,71 @@ function offloadBinaryFields(store: LocalStore, agreementId: string, payload: Re
       data[field] = '';
     }
   }
+
+  if (Array.isArray(data.docImages)) {
+    const ALLOWED_CIVIL_ID_LABELS = new Set(['id_front', 'id_back']);
+    const existingDocAssets = store.assets.filter(
+      (a) => a.agreementId === agreementId && a.kind === 'doc_image'
+    );
+    const existingIds = new Set(existingDocAssets.map((a) => a.id));
+    const assetPrefix = `/api/agreements/${encodeURIComponent(agreementId)}/assets/`;
+    const bySlot = new Map<string, Record<string, unknown>>();
+
+    for (const rawDoc of data.docImages) {
+      if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) continue;
+      const doc = rawDoc as Record<string, unknown>;
+      const dataUrl = typeof doc.dataUrl === 'string' ? doc.dataUrl : '';
+      const label = typeof doc.label === 'string' ? doc.label.trim() : '';
+      const fallbackName = label === 'id_back' ? 'civil-id-back.jpg' : 'civil-id-front.jpg';
+      const name = typeof doc.name === 'string' && doc.name.trim() ? doc.name : fallbackName;
+
+      if (dataUrl.startsWith('data:')) {
+        if (!ALLOWED_CIVIL_ID_LABELS.has(label)) {
+          return { error: 'Only Civil ID front and back image uploads are allowed.' };
+        }
+        const saved = storeDataUrlAsset(store, agreementId, 'doc_image', dataUrl, label, name, false);
+        if ('error' in saved) return { error: saved.error };
+        bySlot.set(label, {
+          id: saved.assetId,
+          label,
+          dataUrl: saved.url,
+          name: sanitizeFilename(name, fallbackName),
+          addedAt: typeof doc.addedAt === 'string' ? doc.addedAt : new Date().toISOString(),
+          sizeBytes: saved.sizeBytes,
+          contentType: saved.contentType,
+        });
+      } else if (dataUrl.startsWith(assetPrefix)) {
+        const match = dataUrl.match(/\/assets\/([^/?#]+)$/);
+        const parsedAssetId = match ? decodeURIComponent(match[1]) : '';
+        if (!parsedAssetId || !existingIds.has(parsedAssetId)) continue;
+        if (!ALLOWED_CIVIL_ID_LABELS.has(label)) continue;
+        bySlot.set(label, {
+          id: parsedAssetId,
+          label,
+          dataUrl: `${assetPrefix}${encodeURIComponent(parsedAssetId)}`,
+          name: sanitizeFilename(name, fallbackName),
+          addedAt: typeof doc.addedAt === 'string' ? doc.addedAt : new Date().toISOString(),
+          ...(typeof doc.sizeBytes === 'number' && doc.sizeBytes > 0
+            ? { sizeBytes: doc.sizeBytes }
+            : {}),
+          ...(typeof doc.contentType === 'string' && doc.contentType.startsWith('image/')
+            ? { contentType: doc.contentType }
+            : {}),
+        });
+      }
+    }
+
+    const nextDocs = Array.from(bySlot.values());
+    const keptIds = new Set(nextDocs.map((d) => String(d.id || '')));
+    for (const old of existingDocAssets) {
+      if (!keptIds.has(old.id)) removeAssetFile(old.relPath);
+    }
+    store.assets = store.assets.filter(
+      (a) => !(a.agreementId === agreementId && a.kind === 'doc_image' && !keptIds.has(a.id))
+    );
+    data.docImages = nextDocs;
+  }
+
   return { data };
 }
 
@@ -766,6 +894,9 @@ async function startServer() {
     const store = readStore();
     const user = getAuthenticatedStaff(req);
     const hasBootstrap = getInitialAdminPassword().length >= 8;
+    if (!user && extractAllStaffTokens(req).length > 0) {
+      clearCookie(req, res, SESSION_COOKIE_NAME, '/');
+    }
     res.json({
       authenticated: Boolean(user),
       setupRequired: false,
@@ -885,11 +1016,20 @@ async function startServer() {
     }
   });
 
-  app.post('/api/auth/logout-all', requireStaff, (req, res) => {
+  app.post('/api/auth/logout-all', (req, res) => {
+    const staff = getAuthenticatedStaff(req);
+    if (!staff) {
+      clearCookie(req, res, SESSION_COOKIE_NAME, '/');
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    if (!isCsrfValid(req)) {
+      res.status(403).json({ ok: false, error: 'Invalid request origin.' });
+      return;
+    }
     try {
       const store = readStore();
       const now = new Date().toISOString();
-      const staff = (req as Request & { staffUser: { id: string } }).staffUser;
       let revokedCount = 0;
       for (const s of store.sessions) {
         if (s.userId === staff.id && !s.revokedAt) {
@@ -1095,6 +1235,181 @@ async function startServer() {
   });
 
   // Protected Agreement Routes
+  // Protected Fleet Vehicle Management API (local parity with Cloudflare D1 Functions)
+  app.get('/api/fleet', requireStaff, async (req, res) => {
+    const { hydrateFleetRow } = await import('./functions/_lib/fleet.ts');
+    const store = readStore();
+    const activeOnly = String(req.query.activeOnly || '') === 'true';
+    const includeArchived = String(req.query.includeArchived || '') === 'true';
+    const q = String(req.query.q || '').trim().toLowerCase();
+
+    let rows = store.fleetVehicles;
+    if (!includeArchived) rows = rows.filter((r) => !r.archived_at);
+    if (activeOnly) rows = rows.filter((r) => Boolean(r.is_active));
+    rows = [...rows].sort((a, b) => {
+      if (b.is_active !== a.is_active) return b.is_active - a.is_active;
+      const byName = a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      if (byName !== 0) return byName;
+      return a.plate_number.localeCompare(b.plate_number);
+    });
+    let vehicles = rows.map(hydrateFleetRow);
+    if (q) {
+      vehicles = vehicles.filter((v) =>
+        [v.name, v.plateCode, v.plateNumber, v.fullPlate, v.colour, v.vehicleClass]
+          .map((f) => String(f || '').toLowerCase())
+          .some((field) => field.includes(q))
+      );
+    }
+    res.json({ vehicles });
+  });
+
+  app.post('/api/fleet', requireStaff, async (req, res) => {
+    const { hydrateFleetRow, validateFleetInput } = await import('./functions/_lib/fleet.ts');
+    const staff = (req as unknown as { staffUser: StaffUser }).staffUser;
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'Invalid vehicle payload.' });
+      return;
+    }
+    const validated = validateFleetInput(body as Record<string, unknown>);
+    if (!validated.ok) {
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+    const store = readStore();
+    const v = validated.value;
+    if (store.fleetVehicles.some((r) => !r.archived_at && r.plate_key === v.plateKey)) {
+      res.status(409).json({ error: 'A vehicle with this registration plate already exists in the fleet.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const row = {
+      id: generateId('flt'),
+      name: v.name,
+      plate_code: v.plateCode,
+      plate_number: v.plateNumber,
+      plate_key: v.plateKey,
+      colour: v.colour,
+      vehicle_class: v.vehicleClass,
+      daily_rate_omr: v.dailyRateOmr,
+      weekly_rate_omr: v.weeklyRateOmr,
+      monthly_rate_omr: v.monthlyRateOmr,
+      is_active: v.isActive ? 1 : 0,
+      archived_at: null,
+      created_by: staff.id,
+      created_at: now,
+      updated_at: now,
+    };
+    store.fleetVehicles.push(row);
+    logAudit(store, req, {
+      eventType: 'fleet_vehicle_created',
+      actorType: 'staff',
+      actorId: staff.id,
+      details: {
+        vehicleId: row.id,
+        name: v.name,
+        plate: v.plateCode ? `${v.plateCode} ${v.plateNumber}` : v.plateNumber,
+        vehicleClass: v.vehicleClass,
+        dailyRateOmr: v.dailyRateOmr,
+        isActive: v.isActive,
+      },
+    });
+    writeStore(store);
+    res.status(201).json({ vehicle: hydrateFleetRow(row) });
+  });
+
+  app.get('/api/fleet/:id', requireStaff, async (req, res) => {
+    const { hydrateFleetRow } = await import('./functions/_lib/fleet.ts');
+    const store = readStore();
+    const row = store.fleetVehicles.find((r) => r.id === sanitizeId(req.params.id));
+    if (!row) { res.status(404).json({ error: 'Vehicle not found.' }); return; }
+    res.json({ vehicle: hydrateFleetRow(row) });
+  });
+
+  app.patch('/api/fleet/:id', requireStaff, async (req, res) => {
+    const { hydrateFleetRow, validateFleetInput } = await import('./functions/_lib/fleet.ts');
+    const staff = (req as unknown as { staffUser: StaffUser }).staffUser;
+    const store = readStore();
+    const row = store.fleetVehicles.find((r) => r.id === sanitizeId(req.params.id));
+    if (!row) { res.status(404).json({ error: 'Vehicle not found.' }); return; }
+    const patch = req.body;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      res.status(400).json({ error: 'Invalid update payload.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    if ((patch as Record<string, unknown>).archive === true || (patch as Record<string, unknown>).archived === true) {
+      row.is_active = 0;
+      row.archived_at = now;
+      row.updated_at = now;
+      logAudit(store, req, {
+        eventType: 'fleet_vehicle_archived',
+        actorType: 'staff',
+        actorId: staff.id,
+        details: { vehicleId: row.id, name: row.name, plate: row.plate_code ? `${row.plate_code} ${row.plate_number}` : row.plate_number },
+      });
+      writeStore(store);
+      res.json({ vehicle: hydrateFleetRow(row) });
+      return;
+    }
+    if (row.archived_at) {
+      res.status(409).json({ error: 'Archived vehicles cannot be edited.' });
+      return;
+    }
+    const validated = validateFleetInput(patch as Record<string, unknown>, { partial: true, existing: row });
+    if (!validated.ok) { res.status(400).json({ error: validated.error }); return; }
+    const v = validated.value;
+    if (store.fleetVehicles.some((r) => !r.archived_at && r.id !== row.id && r.plate_key === v.plateKey)) {
+      res.status(409).json({ error: 'Another vehicle with this registration plate already exists in the fleet.' });
+      return;
+    }
+    row.name = v.name;
+    row.plate_code = v.plateCode;
+    row.plate_number = v.plateNumber;
+    row.plate_key = v.plateKey;
+    row.colour = v.colour;
+    row.vehicle_class = v.vehicleClass;
+    row.daily_rate_omr = v.dailyRateOmr;
+    row.weekly_rate_omr = v.weeklyRateOmr;
+    row.monthly_rate_omr = v.monthlyRateOmr;
+    row.is_active = v.isActive ? 1 : 0;
+    row.updated_at = now;
+    logAudit(store, req, {
+      eventType: 'fleet_vehicle_updated',
+      actorType: 'staff',
+      actorId: staff.id,
+      details: {
+        vehicleId: row.id,
+        name: v.name,
+        plate: v.plateCode ? `${v.plateCode} ${v.plateNumber}` : v.plateNumber,
+        vehicleClass: v.vehicleClass,
+        dailyRateOmr: v.dailyRateOmr,
+        isActive: v.isActive,
+      },
+    });
+    writeStore(store);
+    res.json({ vehicle: hydrateFleetRow(row) });
+  });
+
+  app.delete('/api/fleet/:id', requireStaff, (req, res) => {
+    const staff = (req as unknown as { staffUser: StaffUser }).staffUser;
+    const store = readStore();
+    const row = store.fleetVehicles.find((r) => r.id === sanitizeId(req.params.id));
+    if (!row) { res.status(404).json({ error: 'Vehicle not found.' }); return; }
+    const now = new Date().toISOString();
+    row.is_active = 0;
+    row.archived_at = now;
+    row.updated_at = now;
+    logAudit(store, req, {
+      eventType: 'fleet_vehicle_archived',
+      actorType: 'staff',
+      actorId: staff.id,
+      details: { vehicleId: row.id, name: row.name, plate: row.plate_code ? `${row.plate_code} ${row.plate_number}` : row.plate_number },
+    });
+    writeStore(store);
+    res.json({ ok: true, archivedAt: now });
+  });
+
   app.get('/api/agreements', requireStaff, (_req, res) => {
     const store = readStore();
     const agreements = [...store.agreements]
@@ -1260,6 +1575,13 @@ async function startServer() {
     const abs = path.resolve(ASSETS_DIR, asset.relPath);
     if (!abs.startsWith(ASSETS_DIR + path.sep) || !fs.existsSync(abs)) { res.status(404).json({ error: 'File missing' }); return; }
     res.setHeader('Content-Type', asset.contentType);
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Disposition', `inline; filename="${sanitizeFilename(asset.originalName, asset.kind)}"`);
     fs.createReadStream(abs).pipe(res);
   });
 
@@ -1337,6 +1659,13 @@ async function startServer() {
     const abs = path.resolve(ASSETS_DIR, asset.relPath);
     if (!abs.startsWith(ASSETS_DIR + path.sep) || !fs.existsSync(abs)) { res.status(404).json({ error: 'File missing' }); return; }
     res.setHeader('Content-Type', asset.contentType);
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Disposition', `inline; filename="${sanitizeFilename(asset.originalName, asset.kind)}"`);
     fs.createReadStream(abs).pipe(res);
   });
 

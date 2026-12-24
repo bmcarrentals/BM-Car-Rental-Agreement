@@ -197,3 +197,21 @@ export interface AssetRow {
   original_name: string;
   created_at: string;
 }
+
+export interface FleetVehicleRow {
+  id: string;
+  name: string;
+  plate_code: string;
+  plate_number: string;
+  plate_key: string;
+  colour: string;
+  vehicle_class: 'salon' | '4wd';
+  daily_rate_omr: string;
+  weekly_rate_omr: string;
+  monthly_rate_omr: string;
+  is_active: number;
+  archived_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}

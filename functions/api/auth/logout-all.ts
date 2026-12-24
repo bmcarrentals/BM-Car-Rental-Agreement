@@ -4,7 +4,12 @@ import type { PagesFunctionContext } from '../../_lib/types';
 
 export const onRequestPost = async (context: PagesFunctionContext): Promise<Response> => {
   const auth = await requireStaff(context.request, context.env);
-  if (!auth.ok) return auth.response;
+  if (!auth.ok) {
+    if (auth.response.status === 401) {
+      return appendClearSessionCookies(auth.response, context.request);
+    }
+    return auth.response;
+  }
 
   try {
     const revokedCount = await revokeAllStaffSessions(context.env, auth.user.id);
@@ -13,7 +18,7 @@ export const onRequestPost = async (context: PagesFunctionContext): Promise<Resp
       actorType: 'staff',
       actorId: auth.user.id,
       details: { revokedCount },
-    });
+    }).catch(() => undefined);
     return appendClearSessionCookies(
       jsonResponse({ ok: true, signedOut: true, revokedCount }, 200),
       context.request

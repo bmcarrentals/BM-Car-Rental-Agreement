@@ -16,10 +16,29 @@ export interface DamageMarker {
 
 export interface UploadedDocImage {
   id: string;
-  label: 'id_front' | 'id_back' | 'passport' | 'licence';
+  label: 'id_front' | 'id_back';
   dataUrl: string;
   name: string;
   addedAt: string;
+  sizeBytes?: number;
+  contentType?: string;
+}
+
+export interface FleetVehicle {
+  id: string;
+  name: string;
+  plateCode: string;
+  plateNumber: string;
+  fullPlate: string;
+  colour: string;
+  vehicleClass: VehicleClass;
+  dailyRateOmr: string;
+  weeklyRateOmr: string;
+  monthlyRateOmr: string;
+  isActive: boolean;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type CustomerAccessStatus = 'none' | 'active' | 'expired' | 'revoked' | 'locked' | 'signed';

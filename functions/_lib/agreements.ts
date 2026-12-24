@@ -149,7 +149,7 @@ async function storeDataUrlInKV(
   label: string,
   originalName: string,
   allowPdf = false
-): Promise<{ assetId: string; url: string } | StorageError> {
+): Promise<{ assetId: string; url: string; contentType: string; sizeBytes: number } | StorageError> {
   if (!env.BM_KV) {
     return {
       error: 'BM_KV storage binding is not configured on this Cloudflare Pages project.',
@@ -217,7 +217,12 @@ async function storeDataUrlInKV(
     throw err;
   }
 
-  return { assetId, url: getAssetProxyUrl(agreementId, assetId) };
+  return {
+    assetId,
+    url: getAssetProxyUrl(agreementId, assetId),
+    contentType: parsed.value.contentType,
+    sizeBytes: parsed.value.bytes.byteLength,
+  };
 }
 
 export async function deleteAllAgreementAssets(env: Env, agreementId: string): Promise<void> {
@@ -293,21 +298,33 @@ export async function offloadBinaryFieldsToKV(
   }
 
   if (Array.isArray(data.docImages)) {
+    const ALLOWED_CIVIL_ID_LABELS = new Set(['id_front', 'id_back']);
     const existingDocAssets = await env.DB.prepare(
       `SELECT id, kv_key FROM agreement_assets WHERE agreement_id = ? AND kind = 'doc_image'`
     )
       .bind(agreementId)
       .all<{ id: string; kv_key: string }>();
+    const existingAssetIds = new Set((existingDocAssets.results || []).map((r) => r.id));
     const keptIds = new Set<string>();
-    const nextDocs: unknown[] = [];
+    const bySlot = new Map<string, Record<string, unknown>>();
+    const assetPrefix = `/api/agreements/${encodeURIComponent(agreementId)}/assets/`;
 
     for (const rawDoc of data.docImages) {
-      if (!rawDoc || typeof rawDoc !== 'object') continue;
+      if (!rawDoc || typeof rawDoc !== 'object' || Array.isArray(rawDoc)) continue;
       const doc = rawDoc as Record<string, unknown>;
       const dataUrl = typeof doc.dataUrl === 'string' ? doc.dataUrl : '';
-      const label = typeof doc.label === 'string' ? doc.label : 'doc';
-      const name = typeof doc.name === 'string' ? doc.name : `${label}.jpg`;
+      const label = typeof doc.label === 'string' ? doc.label.trim() : '';
+      const fallbackName = label === 'id_back' ? 'civil-id-back.jpg' : 'civil-id-front.jpg';
+      const name = typeof doc.name === 'string' && doc.name.trim() ? doc.name : fallbackName;
+
       if (dataUrl.startsWith('data:')) {
+        if (!ALLOWED_CIVIL_ID_LABELS.has(label)) {
+          return {
+            error: 'Only Civil ID front and back image uploads are allowed.',
+            status: 400,
+          };
+        }
+        // Civil ID uploads strictly accept JPG, PNG, and WebP images (allowPdf = false)
         const stored = await storeDataUrlInKV(
           env,
           agreementId,
@@ -315,21 +332,42 @@ export async function offloadBinaryFieldsToKV(
           dataUrl,
           label,
           name,
-          true
+          false
         );
         if ('error' in stored) return stored;
-        keptIds.add(stored.assetId);
-        nextDocs.push({
-          ...doc,
+        bySlot.set(label, {
           id: stored.assetId,
+          label,
           dataUrl: stored.url,
-          name: sanitizeFilename(name, `${label}.jpg`),
+          name: sanitizeFilename(name, fallbackName),
+          addedAt: typeof doc.addedAt === 'string' ? doc.addedAt : new Date().toISOString(),
+          sizeBytes: stored.sizeBytes,
+          contentType: stored.contentType,
         });
-      } else if (dataUrl.startsWith(`/api/agreements/${encodeURIComponent(agreementId)}/assets/`)) {
+      } else if (dataUrl.startsWith(assetPrefix)) {
         const match = dataUrl.match(/\/assets\/([^/?#]+)$/);
-        if (match) keptIds.add(decodeURIComponent(match[1]));
-        nextDocs.push(doc);
+        const parsedAssetId = match ? decodeURIComponent(match[1]) : '';
+        if (!parsedAssetId || !existingAssetIds.has(parsedAssetId)) continue;
+        if (!ALLOWED_CIVIL_ID_LABELS.has(label)) continue;
+        bySlot.set(label, {
+          id: parsedAssetId,
+          label,
+          dataUrl: `${assetPrefix}${encodeURIComponent(parsedAssetId)}`,
+          name: sanitizeFilename(name, fallbackName),
+          addedAt: typeof doc.addedAt === 'string' ? doc.addedAt : new Date().toISOString(),
+          ...(typeof doc.sizeBytes === 'number' && doc.sizeBytes > 0
+            ? { sizeBytes: doc.sizeBytes }
+            : {}),
+          ...(typeof doc.contentType === 'string' && doc.contentType.startsWith('image/')
+            ? { contentType: doc.contentType }
+            : {}),
+        });
       }
+    }
+
+    const nextDocs = Array.from(bySlot.values());
+    for (const item of nextDocs) {
+      if (typeof item.id === 'string') keptIds.add(item.id);
     }
 
     for (const row of existingDocAssets.results || []) {

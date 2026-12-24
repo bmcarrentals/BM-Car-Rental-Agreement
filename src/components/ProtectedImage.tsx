@@ -12,6 +12,7 @@ interface ProtectedImageProps {
   className?: string;
   dataSigKind?: string;
   retryLabel?: string;
+  unavailableLabel?: string;
   emptyFallback?: React.ReactNode;
   compact?: boolean;
   onStatusChange?: (status: 'empty' | 'loading' | 'loaded' | 'error') => void;
@@ -27,6 +28,7 @@ export function ProtectedImage({
   className = 'max-h-full max-w-full object-contain',
   dataSigKind,
   retryLabel = 'Retry',
+  unavailableLabel = 'Signature unavailable',
   emptyFallback = null,
   compact = false,
   onStatusChange,
@@ -129,8 +131,8 @@ export function ProtectedImage({
         data-sig-status="error"
       >
         {!compact && (
-          <span className="text-[9px] text-amber-800 font-medium leading-tight">
-            Signature unavailable
+          <span className="text-[10px] text-amber-800 font-medium leading-tight">
+            {unavailableLabel}
           </span>
         )}
         <button

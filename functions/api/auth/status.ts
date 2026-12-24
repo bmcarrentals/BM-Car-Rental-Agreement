@@ -1,5 +1,7 @@
 import {
+  appendClearSessionCookies,
   countStaffUsers,
+  extractAllSessionTokens,
   getAuthenticatedStaff,
   hasEnvBootstrapAdmin,
   jsonResponse,
@@ -32,7 +34,7 @@ export const onRequestGet = async (context: PagesFunctionContext): Promise<Respo
     const count = await countStaffUsers(context.env);
     const hasBootstrap = hasEnvBootstrapAdmin(context.env);
     const notConfigured = count === 0 && !hasBootstrap;
-    return jsonResponse({
+    const res = jsonResponse({
       authenticated: false,
       setupRequired: false,
       passwordNotConfigured: notConfigured,
@@ -45,6 +47,10 @@ export const onRequestGet = async (context: PagesFunctionContext): Promise<Respo
         defaultLanguage: settings.default_language,
       },
     });
+    if (extractAllSessionTokens(context.request).tokens.length > 0) {
+      return appendClearSessionCookies(res, context.request);
+    }
+    return res;
   } catch (err) {
     console.error('auth status error:', err);
     return jsonResponse({ error: 'Database not initialized. Run D1 migrations first.' }, 500);

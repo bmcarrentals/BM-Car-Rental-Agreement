@@ -104,6 +104,8 @@ export function clearSessionCookies(request: Request): string[] {
     return [
       `${base}; Secure; SameSite=None; Partitioned`,
       `${base}; Secure; SameSite=None`,
+      `${base}; Secure; SameSite=Lax`,
+      `${base}; SameSite=Lax`,
     ];
   }
   return [`${base}; SameSite=Lax`];
@@ -194,9 +196,13 @@ function isOriginAllowed(origin: string, request: Request, env: Env): boolean {
     const reqUrl = new URL(request.url);
     if (origin === reqUrl.origin) return true;
     if (env.APP_ORIGIN && origin === env.APP_ORIGIN) return true;
-    const forwardedHost = request.headers.get('X-Forwarded-Host')?.split(',')[0]?.trim();
-    if (forwardedHost && originUrl.host === forwardedHost) {
-      const expectedProto = isHttpsRequest(request) ? 'https:' : 'http:';
+    const expectedProto = isHttpsRequest(request) ? 'https:' : 'http:';
+    const forwardedHost = request.headers.get('X-Forwarded-Host')?.split(',')[0]?.trim().toLowerCase();
+    if (forwardedHost && originUrl.host.toLowerCase() === forwardedHost) {
+      return originUrl.protocol === expectedProto;
+    }
+    const hostHeader = request.headers.get('Host')?.split(',')[0]?.trim().toLowerCase();
+    if (hostHeader && originUrl.host.toLowerCase() === hostHeader) {
       return originUrl.protocol === expectedProto;
     }
     return false;
@@ -214,12 +220,19 @@ export function isCsrfValid(request: Request, env: Env): boolean {
 
   const requestedWith = request.headers.get('X-Requested-With');
   const origin = request.headers.get('Origin');
+  const secFetchSite = request.headers.get('Sec-Fetch-Site')?.trim().toLowerCase();
+  const isSameSiteFetch = secFetchSite === 'same-origin' || secFetchSite === 'same-site';
+
   if (requestedWith === 'BM-Car-Rental') {
-    if (!origin) return true;
-    return isOriginAllowed(origin, request, env);
+    if (!origin || origin === 'null') return true;
+    return isOriginAllowed(origin, request, env) || isSameSiteFetch;
   }
 
-  if (!origin) return false;
+  if (isSameSiteFetch && (!origin || origin === 'null' || isOriginAllowed(origin, request, env))) {
+    return true;
+  }
+
+  if (!origin || origin === 'null') return false;
   return isOriginAllowed(origin, request, env);
 }
 

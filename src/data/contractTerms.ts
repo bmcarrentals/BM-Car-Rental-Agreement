@@ -11,27 +11,6 @@ export const COMPANY_INFO = {
   whatsappDefault: '96872420098',
 };
 
-export interface FleetPreset {
-  name: string;
-  vehicleClass: 'salon' | '4wd';
-  defaultDailyOmr: string;
-  defaultWeeklyOmr: string;
-  defaultMonthlyOmr: string;
-}
-
-export const FLEET_PRESETS: FleetPreset[] = [
-  { name: 'Toyota Camry', vehicleClass: 'salon', defaultDailyOmr: '20.000', defaultWeeklyOmr: '120.000', defaultMonthlyOmr: '380.000' },
-  { name: 'Toyota Corolla', vehicleClass: 'salon', defaultDailyOmr: '15.000', defaultWeeklyOmr: '90.000', defaultMonthlyOmr: '280.000' },
-  { name: 'Hyundai Elantra', vehicleClass: 'salon', defaultDailyOmr: '15.000', defaultWeeklyOmr: '90.000', defaultMonthlyOmr: '290.000' },
-  { name: 'Nissan Altima', vehicleClass: 'salon', defaultDailyOmr: '20.000', defaultWeeklyOmr: '115.000', defaultMonthlyOmr: '360.000' },
-  { name: 'Toyota Land Cruiser', vehicleClass: '4wd', defaultDailyOmr: '55.000', defaultWeeklyOmr: '340.000', defaultMonthlyOmr: '1150.000' },
-  { name: 'Nissan Patrol', vehicleClass: '4wd', defaultDailyOmr: '55.000', defaultWeeklyOmr: '330.000', defaultMonthlyOmr: '1100.000' },
-  { name: 'Toyota Prado', vehicleClass: '4wd', defaultDailyOmr: '40.000', defaultWeeklyOmr: '245.000', defaultMonthlyOmr: '800.000' },
-  { name: 'Mercedes-Benz E-Class', vehicleClass: 'salon', defaultDailyOmr: '65.000', defaultWeeklyOmr: '400.000', defaultMonthlyOmr: '1350.000' },
-  { name: 'BMW 5 Series', vehicleClass: 'salon', defaultDailyOmr: '60.000', defaultWeeklyOmr: '375.000', defaultMonthlyOmr: '1250.000' },
-  { name: 'Lexus ES 350', vehicleClass: 'salon', defaultDailyOmr: '45.000', defaultWeeklyOmr: '275.000', defaultMonthlyOmr: '900.000' },
-];
-
 export const COUNTRY_CODES = [
   { code: '+968', label: 'Oman', iso: 'OM' },
   { code: '+971', label: 'UAE', iso: 'AE' },
